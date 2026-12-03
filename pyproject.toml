@@ -1,0 +1,101 @@
+[build-system]
+requires = ["setuptools>=64", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "MOVER-MEDS"
+# Static, as in the MEDS ETLs this one is modelled on (the template takes it from git tags): the
+# version is stamped into every build's `dataset.json` ("<raw release>:<this version>"), also for a
+# build made from a copy of this folder that is no git checkout. A change in the output (new or
+# renamed codes, moved events, values parsed differently) is a minor bump.
+version = "0.4.0"
+authors = [
+  { name="Haoyu Gong", email="haoyu.gong@duke.edu" },
+]
+description = "An ETL to extract the MOVER (Medical Informatics Operating Room Vitals and Events Repository, UC Irvine) EPIC EMR dataset into the MEDS format."
+readme = "README.md"
+# Mirrors MEDS-Extract 0.9's own interpreter range; a looser range here admits interpreters it
+# cannot be installed on.
+requires-python = ">=3.11.4,<3.14"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: OS Independent",
+]
+# The whole ETL is `event_configs.yaml`, run by MEDS-Extract's own `meds-extract-run`. Its
+# `[download]` extra adds `meds-extract-download`, which the runner spawns to stage the raw data.
+# 0.9 writes `unit` in `metadata/codes.parquet` as one String per code (and fails on a code with
+# two units). suMEDS registers the post-stages the spec declares (`sumeds_link_unit_siblings`,
+# `sumeds_normalize_units`, `sumeds_enrich`) and `suMEDS-enrich` for an existing build; its
+# `testing` extra (in the dev group below) holds the contract tests of tests/. Both are capped below
+# the next minor, because their 0.x minors are breaking (MESSY syntax, runner CLI, rules format):
+# raise them deliberately. MEDS-transforms, polars and hydra arrive through them at the versions
+# they fence.
+dependencies = [
+    # 0.9.2 is the first MEDS-Extract release that reads the spec's `etl.cleanup_intermediates`.
+    "meds-extract[download]>=0.9.2,<0.10",
+    # polars builds the side tables of the `mover_side_tables` pre-stage.
+    "polars>=1.0",
+    # 0.6.9 adds the `link_single_units` option of `sumeds_link_unit_siblings`, which the spec sets;
+    # 0.6.10 ships `UnitComponentContract`, which tests/test_unit_component.py runs on the spec.
+    "sumeds>=0.6.10,<0.7",
+]
+
+[dependency-groups]
+# `shfmt-py` bundles the `shfmt` binary the `mdformat-shfmt` pre-commit hook shells out to.
+# `sumeds[testing]` adds `sumeds.testing`, whose contract tests and helpers tests/ use.
+dev = [
+    "sumeds[testing]>=0.6.10,<0.7",
+    "pre-commit~=3.8",
+    "ruff>=0.11,<1.0",
+    "pytest~=9.0",
+    "shfmt-py==3.12.0.2",
+]
+
+# Registers the spec with MEDS-Extract's generic runner: after `pip install`,
+# `meds-extract-run spec=MOVER output_dir=...` runs the whole ETL, and the output's
+# provenance metadata is stamped with this package's version.
+[project.entry-points."MEDS_extract.pipelines"]
+"MOVER" = "MOVER_MEDS:event_configs.yaml"
+
+# Registers the suMEDS rules under the same name, so the spec's `sumeds_enrich` stage and
+# `suMEDS-enrich --rules MOVER` find them.
+[project.entry-points."sumeds.rules"]
+"MOVER" = "MOVER_MEDS:sumeds_rules.yaml"
+
+# The pre-stage that writes the side tables the spec joins (`etl.pre_stages`): MESSY cannot reduce a
+# table over its own rows, so the patient ids, the birth inputs and one name per code come from here.
+[project.entry-points."MEDS_transforms.stages"]
+mover_side_tables = "MOVER_MEDS.pre_MEDS:main"
+
+# The spec and the rules are not Python files, so they must be listed, or installed wheels lack them.
+[tool.setuptools.package-data]
+MOVER_MEDS = ["*.yaml"]
+
+[project.urls]
+Homepage = "https://github.com/HowieRosier/MOVER_MEDS"
+Issues = "https://github.com/HowieRosier/MOVER_MEDS/issues"
+
+[tool.ruff]
+target-version = "py311"
+line-length = 110
+
+[tool.ruff.lint]
+select = [
+    "E",   # pycodestyle
+    "F",   # pyflakes
+    "I",   # isort
+    "UP",  # pyupgrade
+    "B",   # flake8-bugbear
+    "C4",  # flake8-comprehensions
+    "RUF", # Ruff-specific rules
+    "SIM", # flake8-simplify
+]
+ignore = [
+    "SIM108", # ternary operator suggestions
+]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F401"]
+# The synthetic release is written as tables, one row of the raw file per line.
+"tests/conftest.py" = ["E501"]

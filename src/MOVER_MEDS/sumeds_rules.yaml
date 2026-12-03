@@ -1,0 +1,33 @@
+# suMEDS enrichment rules for the MOVER code metadata (https://github.com/rvandewater/suMEDS).
+#
+# The ETL writes visit diagnoses as dotted ICD-9-CM codes without a title (MOVER's own `dx_name`
+# varies for one code, so it is kept as the event's text_value instead), and lab results under
+# their LOINC code with a `LOINC/<code>` parent reference. suMEDS validates the ICD-9-CM codes
+# against its versioned ICD-9-CM data, adds the official title and the vocabulary ancestors as
+# `parent_codes` (with their titles in the `parent_names` map), and resolves the LOINC parent
+# references the ETL wrote. pyproject.toml registers this file with suMEDS under the spec's name,
+# `MOVER`, and the spec's `sumeds_enrich` post-stage names it, so
+# `meds-extract-run spec=MOVER ...` applies it after the ETL. For an existing build:
+#
+#   suMEDS-enrich $MEDS_OUTPUT_DIR --rules MOVER
+#
+# Every pattern matches a code layout of `event_configs.yaml` exactly (anchored with ^...$), so a
+# malformed code matches nothing; tests/test_sumeds_rules.py checks the rules against example codes.
+# Medications (EPIC medication ids), procedures and events (names) have no vocabulary code in MOVER
+# and are not enriched.
+schema: sumeds-rules/0.1
+
+ontology:
+  # DIAGNOSIS//ICD//9CM//{diagnosis_code}: dotted ICD-9-CM, as patient_visit writes it (numeric, V
+  # and E codes).
+  - id: mover-icd9cm-diagnoses
+    pattern: '^DIAGNOSIS//ICD//9CM//(?P<code>(?:[0-9]{3}|V[0-9]{2})(?:\.[0-9]{1,2})?|E[0-9]{3}(?:\.[0-9])?)$'
+    vocabulary: ICD9CM
+    validate: pack
+
+hierarchy:
+  # Same-dataset parents: the nearest ICD-9-CM ancestor that is itself a diagnosis code of the
+  # dataset, e.g. DIAGNOSIS//ICD//9CM//428 for DIAGNOSIS//ICD//9CM//428.0.
+  - id: mover-diagnosis-parents-in-dataset
+    from_ontology: true
+    rules: [mover-icd9cm-diagnoses]

@@ -1,0 +1,14 @@
+# Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
+_commit: 0.1.0-3-gf7b99ea
+_src_path: gh:Medical-Event-Data-Standard/ETL_MEDS_Template
+author_email: TODO@example.com
+author_name: Haoyu Gong
+dataset_name: MOVER
+github_org: HowieRosier
+github_repo: MOVER_MEDS
+has_demo: false
+package_description:
+  An ETL to extract the MOVER (Medical Informatics Operating Room
+  Vitals and Events Repository, UC Irvine) EPIC EMR dataset into the MEDS format.
+package_name: MOVER_MEDS
+pypi_name: MOVER-MEDS

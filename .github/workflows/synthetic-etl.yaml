@@ -1,0 +1,73 @@
+name: Synthetic ETL
+
+# Generates raw files straight from the packaged spec with MESSY-synth and runs the ETL over them,
+# without the `mover_side_tables` pre-stage (see below), as eICU_MEDS runs its own. MESSY-synth checks
+# that every event block yields events and fails the job otherwise, so this catches expressions that
+# only work on the dtypes of one particular release. It complements the hand-written toy input of
+# tests/conftest.py, which checks specific values.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, "release/*", "dev"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  synthetic-etl:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    strategy:
+      matrix:
+        # MESSY-synth requires Python >= 3.12.
+        python-version: ["3.12", "3.13"]
+      fail-fast: false
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: ${{ matrix.python-version }}
+
+      - name: Install dependencies
+        run: uv sync --locked
+
+      - name: Generate and extract synthetic data
+        # MESSY-synth 0.1.1 reads MEDS-Extract 0.8 and 0.9 specs, `_table.joins` included. It runs in a
+        # tool environment of its own, which keeps it off the project's locked dependencies. The
+        # extraction runs the packaged spec, suMEDS stages included, with the locked MEDS-Extract.
+        # Without network access to the ontology packs the enrichment soft-fails, which is recorded too.
+        #
+        # `skip_stages=[mover_side_tables]`: the pre-stage builds the `subjects`, `lab_names` and
+        # `medication_names` side tables from the release's CSV files, including columns the spec never
+        # reads (`BIRTH_DATE`, `Lab Name`, `MEDICATION_NM`). MESSY-synth writes parquet tables with only
+        # the columns the spec reads, so the pre-stage cannot run on them (it stops: no
+        # patient_information.csv). MESSY-synth writes the three side tables itself, from the spec's
+        # joins, and the spec reads them from `input_dir`. pre_MEDS.py is covered by its doctests and
+        # tests/test_pre_MEDS.py, and the whole ETL, pre-stage included, by tests/e2e_synthetic_test.py.
+        run: |
+          # MESSY-synth parses the spec with its own MEDS-Extract, which must read
+          # `etl.cleanup_intermediates` (0.9.2+; earlier releases reject it). MESSY_synth 0.1.1
+          # allows any 0.8-0.9, so the floor keeps a cached tool environment off older releases.
+          uvx --python ${{ matrix.python-version }} --from "MESSY_synth==0.1.1" \
+            --with "MEDS-extract>=0.9.2,<0.10" \
+            MESSY-synth ./src/MOVER_MEDS/event_configs.yaml -o raw_synthetic/ --explain
+          uv run --locked meds-extract-run spec=MOVER output_dir=./meds_synth \
+            input_dir=raw_synthetic do_download=false 'skip_stages=[mover_side_tables]'
+          for f in dataset.json codes.parquet subject_splits.parquet; do
+            test -f "meds_synth/metadata/$f"
+          done
+          # The stage ran and recorded the enrichment (or, without the packs, a soft failure).
+          jq -e '.sumeds_enrichment.rules == "MOVER"' meds_synth/metadata/dataset.json

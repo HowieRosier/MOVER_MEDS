@@ -1,0 +1,39 @@
+cff-version: 1.2.0
+title: "MOVER-MEDS"
+message: >-
+  If you use this software, please cite it using the metadata from this file.
+type: software
+authors:
+  - name: "Haoyu Gong"
+    email: "haoyu.gong@duke.edu"
+repository-code: "https://github.com/HowieRosier/MOVER_MEDS"
+abstract: >
+  An ETL to extract the MOVER (Medical Informatics Operating Room Vitals and Events Repository, UC Irvine) EPIC EMR dataset into the MEDS format. Built on MEDS-Extract; the package registers a MESSY
+  configuration file that maps the raw MOVER data to the MEDS format, and a small pre-stage that
+  writes the side tables the configuration joins.
+license: MIT
+# The dataset this ETL converts. Cite it too (README, "Citation"): the MOVER site asks every user of
+# the data to cite this paper.
+references:
+  - type: article
+    authors:
+      - family-names: "Samad"
+        given-names: "Muntaha"
+      - family-names: "Angel"
+        given-names: "Mirana"
+      - family-names: "Rinehart"
+        given-names: "Joseph"
+      - family-names: "Kanomata"
+        given-names: "Yuzo"
+      - family-names: "Baldi"
+        given-names: "Pierre"
+      - family-names: "Cannesson"
+        given-names: "Maxime"
+    title: "Medical Informatics Operating Room Vitals and Events Repository (MOVER): a public-access operating room database"
+    journal: "JAMIA Open"
+    year: 2023
+    volume: 6
+    issue: 4
+    # The article number, as the paper's page gives it (it gives no page range).
+    start: "ooad084"
+    doi: "10.1093/jamiaopen/ooad084"

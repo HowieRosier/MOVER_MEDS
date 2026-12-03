@@ -1,0 +1,159 @@
+"""Offline checks of the packaged MESSY spec.
+
+``MessyConfig.load`` resolves the registered ``MEDS_extract.pipelines`` entry point to the packaged spec
+and compiles every event block. This proves the entry point is wired, the YAML ships as package data and
+the spec parses.
+"""
+
+import re
+from pathlib import Path
+
+import yaml
+from conftest import RAW_VERSION
+from MEDS_extract.config import MessyConfig
+
+from MOVER_MEDS.pre_MEDS import COMPARED_AS_RECORDED, NAME_TABLES, OTHER_TABLES, STAGE_NAME, STAY_TABLE
+
+#: Raw table -> its patient column, as the pre-stage reads them.
+MRN_COLUMNS = {STAY_TABLE: "MRN", **OTHER_TABLES}
+
+SPEC = "MOVER"
+CONFIG_FP = Path(__file__).parents[1] / "src" / "MOVER_MEDS" / "event_configs.yaml"
+NOT_TABLES = {"etl", "sources", "_defaults"}
+#: Described by suMEDS (the ICD-9-CM title), not by the spec: a description here would replace the title.
+DESCRIBED_BY_SUMEDS = {"patient_visit/diagnosis_icd9"}
+
+
+def _raw() -> dict:
+    return yaml.safe_load(CONFIG_FP.read_text())
+
+
+def test_registered_spec_loads():
+    config = MessyConfig.load(SPEC)
+    assert config.dataset_name == SPEC
+    # The release is downloaded by hand: `sources:` declares its version and no download bucket.
+    assert _raw()["sources"] == {"dataset_version": RAW_VERSION}
+    # The raw tables of the release the spec turns into events: the cohort table and exactly the ones
+    # whose rows outside the cohort the pre-stage counts.
+    assert set(config.table_prefixes) == set(MRN_COLUMNS)
+
+
+def test_the_pre_stage_and_its_side_tables_are_wired():
+    raw = _raw()
+    assert raw["etl"]["pre_stages"] == [STAGE_NAME]
+    joined = {
+        target
+        for table, blocks in raw.items()
+        if table not in NOT_TABLES
+        for target in blocks.get("_table", {}).get("joins", {})
+    }
+    # Every side table the pre-stage writes is joined, and nothing else but a raw table is.
+    assert joined == {"subjects", *NAME_TABLES, "patient_information"}
+    # Every table joins `subjects` on the patient column the pre-stage reads for it.
+    for table, column in MRN_COLUMNS.items():
+        join = raw[table]["_table"]["joins"]["subjects"]
+        assert (join.get("left_on", join.get("key")), join.get("right_on", join.get("key"))) == (
+            column,
+            "MRN",
+        )
+
+
+def _strings(node) -> list[str]:
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        return [s for value in node.values() for s in _strings(value)]
+    if isinstance(node, list):
+        return [s for value in node for s in _strings(value)]
+    return []
+
+
+def test_the_pre_stage_checks_every_raw_column_the_spec_compares_with_a_fixed_text():
+    """A raw column compared with a fixed text must be free of blanks around its values: the pre-stage
+    checks exactly those columns (`COMPARED_AS_RECORDED`). Helper columns (`$_name`) are already stripped."""
+    compared = re.compile(r"""\$`?([A-Za-z][\w ]*?)`?(?:::str)?(?: \?\? "[^"]*"\))? *[!=]= *["']""")
+    found = {
+        table: columns
+        for table, blocks in _raw().items()
+        if table not in NOT_TABLES and (columns := {c for s in _strings(blocks) for c in compared.findall(s)})
+    }
+    assert found == {table: {column} for table, column in COMPARED_AS_RECORDED.items()}
+    # The pattern sees a comparison in each spelling the spec could use.
+    probe = """$A == "x" or ($B ?? "") != 'y' or $`C d`::str == "z" or $_helper == "x" or $E >= $F"""
+    assert compared.findall(probe) == ["A", "B", "C d"]
+
+
+def test_every_event_describes_its_codes():
+    """Every event block carries a `_self` description, so every code family is described."""
+    events = {
+        f"{table}/{name}": block
+        for table, blocks in _raw().items()
+        if table not in NOT_TABLES
+        for name, block in blocks.items()
+        if not name.startswith("_")
+    }
+    undescribed = {
+        name
+        for name, block in events.items()
+        if not block.get("_metadata", {}).get("_self", {}).get("description")
+    }
+    assert undescribed == DESCRIBED_BY_SUMEDS
+
+
+def test_every_time_the_spec_parses_is_missing_after_the_release_date():
+    """A time after the release date is treated as missing in every time column (README, "Times after the
+    release date"): each column is parsed into a helper `_x`, which nothing reads but `$_x if $_x <= <the end
+    of the release date>`, with the date the pre-stage counts against; and these are exactly the columns whose
+    late values the pre-stage counts (`TIME_COLUMNS`), with the same layouts."""
+    from MOVER_MEDS.pre_MEDS import RELEASE_END, TIME_COLUMNS
+
+    literal = f"{RELEASE_END:%Y-%m-%d %H:%M:%S}"
+    parse = re.compile(r"""^\$`?([^`$:]+?)`?::"(%[^"]+)"$""")
+    parsed: dict[str, dict[str, str]] = {}
+    for table, blocks in _raw().items():
+        if table in NOT_TABLES:
+            continue
+        cols = blocks.get("_table", {}).get("cols", {})
+        for name, block in blocks.items():
+            if name != "_table":
+                assert not any('::"%' in s for s in _strings(block)), f"{table}/{name} parses a raw time"
+        for name, expr in cols.items():
+            hit = parse.match(expr)
+            if not hit:
+                assert '::"%' not in expr, f"{table}.{name} parses a raw time inside a larger expression"
+                continue
+            column, layout = hit.groups()
+            parsed.setdefault(table, {})[column] = layout
+            used = re.compile(rf"\${re.escape(name)}\b")
+            readers = [s for s in _strings(blocks) if used.search(s)]
+            guard = f"${name} if ${name} <= {literal}"
+            assert name.startswith("_") and readers == [guard], f"{table}.{name} is read by {readers}"
+    stay_times = {c: TIME_COLUMNS[STAY_TABLE][c] for c in ("HOSP_ADMSN_TIME", "HOSP_DISCH_TIME")}
+    assert parsed == {
+        **TIME_COLUMNS,
+        "patient_visit": stay_times,  # the stay of the row's surgery, joined from patient_information
+        "patient_post_op_complications": stay_times,
+    }
+
+
+def test_no_event_time_is_a_bare_date_column():
+    """A raw date without a time of day must not become an event time as it is (it would sit at 00:00).
+
+    The raw columns that hold dates are the three order dates of `patient_medications` (always) and the
+    LDA instants (when recorded at exactly 00:00); the spec moves all of them to 23:59:59 of their day.
+    """
+    raw = _raw()
+    meds = raw["patient_medications"]
+    assert (
+        meds["medication_start"]["time"] == "$order_start_t"
+        and meds["medication_end"]["time"] == "$order_end_t"
+    )
+    assert meds["_table"]["cols"]["order_start_t"].startswith("set_time(") and meds["_table"]["cols"][
+        "order_start_t"
+    ].endswith(", 23:59:59)")
+    assert meds["_table"]["cols"]["order_end_t"].startswith("set_time($_end_d, 23:59:59) if ")
+    lda = raw["patient_lda"]
+    assert lda["placement"]["time"] == "$placement_t" and lda["removal"]["time"] == "$removal_t"
+    cols = lda["_table"]["cols"]
+    assert "$_p_end" in cols["placement_t"] and "$_r_end" in cols["removal_t"]
+    assert cols["_p_end"] == "set_time($p_t, 23:59:59)" and cols["_r_end"] == "set_time($r_t, 23:59:59)"
