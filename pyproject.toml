@@ -71,6 +71,9 @@ dev = [
 # table over its own rows, so the patient ids, the birth inputs and one name per code come from here.
 [project.entry-points."MEDS_transforms.stages"]
 mover_side_tables = "MOVER_MEDS.pre_MEDS:main"
+# The opt-in pre-stage that streams the flowsheet archive into compact parquet shards
+# (MOVER_MEDS.flowsheets; README, "Flowsheet measurements (opt-in)").
+mover_flowsheets = "MOVER_MEDS.flowsheets:main"
 
 # The spec and the rules are not Python files, so they must be listed, or installed wheels lack them.
 [tool.setuptools.package-data]
