@@ -201,8 +201,8 @@ event.
 The stay's events (admission, discharge, death, ICU flag) are emitted from every surgery row of the stay, and
 MEDS-Extract merges identical events, so a stay with three surgeries has one admission. The two untimed
 tables find the stay of a row's surgery through `LOG_ID` and the patient; a row whose surgery has no such
-stay gets no time and no event. On the full release the build has 26,351,592 events of 39,683 subjects. The
-largest families are `LAB` (10,421,598 events), `MEDICATION_ADMINISTRATION` (9,635,444) and `MEDICATION`
+stay gets no time and no event. On the full release the build has 26,442,959 events of 39,683 subjects. The
+largest families are `LAB` (10,421,598 events), `MEDICATION_ADMINISTRATION` (9,638,193) and `MEDICATION`
 (2,138,130 order starts and 2,180,055 order ends).
 
 ### Identifiers
@@ -214,8 +214,8 @@ largest families are `LAB` (10,421,598 events), `MEDICATION_ADMINISTRATION` (9,6
     `repaired_MRN`), which a successful run deletes (see [Usage](#usage)).
 - **`operation_id`** is the surgery, MOVER's `LOG_ID`, as text, repaired where a spreadsheet rewrote it in
     scientific notation. It is on the events of the surgery itself (`OR_IN`, `OR_OUT`, `PRIMARY_PROCEDURE`,
-    `ASA`, `ANESTHESIA_TYPE`, `ANESTHESIA//START`, `ANESTHESIA//END`, `HEIGHT`, `WEIGHT`) and on its
-    complication records: 571,576 events on the full release. It links an event back to the raw tables. The
+    `PATIENT_CLASS`, `ASA`, `ANESTHESIA_TYPE`, `ANESTHESIA//START`, `ANESTHESIA//END`, `HEIGHT`, `WEIGHT`) and
+    on its complication records: 660,194 events on the full release. It links an event back to the raw tables. The
     release repeats the rows of labs, medications, lines, drains and airways, and procedure events under the
     surgeries (`LOG_ID`s) of a stay (29,079,344 lab rows give 10,421,598 lab events); these events carry no
     `operation_id`, so that MEDS-Extract merges the repeats. The visit diagnoses carry none either.
@@ -230,7 +230,7 @@ largest families are `LAB` (10,421,598 events), `MEDICATION_ADMINISTRATION` (9,6
 
 ## Code metadata
 
-`metadata/codes.parquet` describes every code. On the full release it has 75,573 codes, 52,722 of which occur
+`metadata/codes.parquet` describes every code. On the full release it has 91,947 codes, 61,279 of which occur
 in the data.
 
 - **`description`**: every event block but the ICD-9-CM diagnoses has a `_self` template that restates the
@@ -316,8 +316,8 @@ appended after them. For MOVER it adds:
     which names them in `parent_names`.
 
 Medications (EPIC medication ids), procedures and events (names) have no vocabulary code in MOVER and are
-not enriched. On the full release, the enrichment raised the codes with a description from 72,124 to 75,572
-and those with parent codes from 27,624 to 31,072, of 75,573 (`sumeds_enrichment.coverage` in
+not enriched. On the full release, the enrichment raised the codes with a description from 88,498 to 91,946
+and those with parent codes from 35,480 to 38,928, of 91,947 (`sumeds_enrichment.coverage` in
 `metadata/dataset.json`). The same rules work with `suMEDS … --rules MOVER` to build a privacy-masked code
 catalog of the output.
 
@@ -343,6 +343,22 @@ catalog of the output.
     `patient_information` (a surgery can have several rows). They carry 64,354 distinct `LOG_ID`s, the dataset
     paper's surgery count: fewer than 20 `LOG_ID`s appear with more than one patient, and each of those rows
     gives its own events. No surgery names more than one stay.
+- **Surgeries without an operating-room time.** The events of a surgery itself (`PRIMARY_PROCEDURE//…`,
+    `PATIENT_CLASS//…`, `ASA//…`, `HEIGHT`, `WEIGHT`) sit at its entry to the operating room, `IN_OR_DTTM`.
+    6,558 rows of `patient_information`, 6,402 surgeries (about a tenth), have none. Most of them look like
+    real procedures outside the main operating-room log rather than cancellations: about 95 % have medication
+    records. Their events sit at the start of anesthesia, `AN_START_DATETIME`, where the row has
+    one (1,228 surgeries), else at 23:59:59 of `SURGERY_DATE` (5,174 surgeries), a date that every row
+    has (always at 00:00) and that falls on the day of `IN_OR_DTTM` in 99.7 % of the rows that have both;
+    the end of the day, so that nothing is placed before it could be known. The `text_value` of these events
+    says which: `ANESTHESIA_START` or `SURGERY_DATE_END_OF_DAY`. Of the latter, 1,910 surgeries' patients
+    were discharged earlier that same day (same-day outpatient surgeries), so their events sit after the
+    discharge, a median of 7 hours. `OR_IN` and `OR_OUT` mark only the operating-room times the release has,
+    and `ANESTHESIA_TYPE//…` stays at the start of anesthesia.
+- **Patient class.** `PATIENT_CLASS//…` is `PATIENT_CLASS_NM`, recorded per surgery and never missing:
+    `Inpatient Admission` (27,841 rows), `Hospital Outpatient Surgery` (23,844) and `Hospital Inpatient Surgery`
+    (14,043). It sits at the surgery's time, as it can change during a stay: 1,599 of the 52,388 stays have
+    rows with more than one.
 - **Births are derived from ages.** MOVER has no birth date: `BIRTH_DATE` holds the patient's age in whole
     years, capped at 90 by the dataset's authors. `MEDS_BIRTH` is the patient's first admission with an age,
     minus (that age + half a year), in 365.25-day years, the middle of the year of age, as eICU-MEDS and
@@ -437,7 +453,7 @@ Properties of the release, measured on the full archive (MD5 above) and its buil
 - **Height and weight.** `HEIGHT` is written in feet and inches (`5' 7`, `5' 7.5`) and `WEIGHT` in ounces,
     EPIC's unit (MOVER's documentation: "grams (for SIS dataset) or ounces (for EPIC dataset)"). A height in
     another form, such as the placeholder `9' .999`, gives no value. After conversion, 100.00 % (rounded) of
-    the 56,045 weights lie between 20 and 300 kg and 99.98 % of the 45,996 heights between 120 and 230 cm.
+    the 61,994 weights lie between 20 and 300 kg and 99.98 % of the 51,504 heights between 120 and 230 cm.
 - **Removal times in 2057 and 2058 are a placeholder.** 3,839 values of `patient_lda.removal_instant` (2,211
     lines, drains and airways of 1,213 patients) have the two-digit year 57 or 58: they fall between November
     2057 and November 2058, while nearly all other times of the release lie in 2017 to 2023. They are no removal
@@ -562,7 +578,9 @@ release changed as follows:
 
 - **Medication administration codes name the route.** `MEDICATION_ADMINISTRATION//{MEDICATION_ID}//{MAR_ACTION_NM}//{DOSE_UNIT_NM}`
     is now `MEDICATION_ADMINISTRATION//{MEDICATION_ID}//{MAR_ACTION_NM}//{MED_ROUTE_NM}//{DOSE_UNIT_NM}`
-    (`UNK` where the route is missing). To map a new code to the old one, drop its fourth `//`-separated
+    (`UNK` where the route is missing: 9,286 events on the full release, of 122 routes). The distinct
+    administration codes grow from 26,138 to 34,637, as 1,099 of the 3,960 medications are given by more than
+    one route. To map a new code to the old one, drop its fourth `//`-separated
     part (the parts are counted from `MEDICATION_ADMINISTRATION`); several new codes can map to one old code.
 - **Surgeries without an operating-room time** now have their `PRIMARY_PROCEDURE//…`, `ASA//…`, `HEIGHT`
     and `WEIGHT` events, at the start of anesthesia or the end of `SURGERY_DATE`, with a `text_value` that
