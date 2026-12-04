@@ -162,7 +162,7 @@ def _info(log_id: str, mrn: str, day: int, surgery: str) -> dict:
             "ICU_ADMIN_FLAG": "No", "BIRTH_DATE": "60", "SEX": "Female", "PRIMARY_ANES_TYPE_NM": "General",
             "ASA_RATING_C": "2.0", "PRIMARY_PROCEDURE_NM": surgery, "IN_OR_DTTM": f"10/{day}/22 9:00",
             "OUT_OR_DTTM": f"10/{day}/22 10:00", "AN_START_DATETIME": f"10/{day}/22 8:50",
-            "AN_STOP_DATETIME": f"10/{day}/22 10:10"}  # fmt: skip
+            "AN_STOP_DATETIME": f"10/{day}/22 10:10", "PATIENT_CLASS_NM": "Inpatient Admission"}  # fmt: skip
 
 
 def _lab(log_id: str, mrn: str, code: str, collected: str) -> dict:
@@ -323,10 +323,10 @@ def test_the_patient_is_one_subject_with_all_of_its_rows(builds):
             "SEX//Female", "MEDS_BIRTH",
             *["HOSPITAL_ADMISSION", "HOSPITAL_DISCHARGE//Home Routine", "ICU_ADMISSION_FLAG//No"] * 2,
             *["OR_IN", "OR_OUT", "ANESTHESIA//START", "ANESTHESIA//END", "ANESTHESIA_TYPE//General"] * 2,
-            "ASA//2", "ASA//2",
+            "ASA//2", "ASA//2", "PATIENT_CLASS//Inpatient Admission", "PATIENT_CLASS//Inpatient Admission",
             "PRIMARY_PROCEDURE//MADE-UP FIRST", "PRIMARY_PROCEDURE//MADE-UP SECOND",
             # The rows of the other tables, under every spelling of the patient.
-            "LAB//1111-1//mg/dL", "LAB//1111-1//mg/dL", "MEDICATION_ADMINISTRATION//900//Given//mg",
+            "LAB//1111-1//mg/dL", "LAB//1111-1//mg/dL", "MEDICATION_ADMINISTRATION//900//Given//UNK//mg",
             "LDA//START//Made-up//Made-up", "LDA//END//Made-up//Made-up", "PROCEDURE_EVENT//Made-up",
             "DIAGNOSIS//ICD//9CM//111.1", "POSTOP_COMPLICATION//Made-up//None",
         ]
