@@ -6,6 +6,7 @@ names and values padded with blanks, blood pressures written `n/n` with negative
 under every surgery of a stay and across files, outcome and free-text items. Every value is made up.
 """
 
+import doctest
 import io
 import json
 import tarfile
@@ -72,6 +73,11 @@ def archive(tmp_path_factory) -> Path:
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
     return fp
+
+
+def test_docstring_examples():
+    result = doctest.testmod(fs)
+    assert result.attempted > 0 and result.failed == 0
 
 
 OPTIONS = fs.Options(min_surgeries=2, min_value_patients=3, n_buckets=4, flush_rows=3)
