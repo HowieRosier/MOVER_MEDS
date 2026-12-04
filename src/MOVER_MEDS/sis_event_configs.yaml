@@ -1,0 +1,860 @@
+# The MESSY (MEDS-Extract Specification Syntax YAML) file for MOVER's SIS EMR data.
+#
+# MOVER (Medical Informatics Operating Room Vitals and Events Repository): surgical patients of the
+# UC Irvine Medical Center. https://mover.ics.uci.edu/ Its SIS dataset (`sis_emr.tar.gz`) holds the
+# surgeries of 2015 to 2017, recorded in the SIS system before the center moved to EPIC. It is another
+# source system than the EPIC dataset (`event_configs.yaml`, spec `MOVER`), with ids that link to nothing
+# there, so it is converted to a MEDS dataset of its own, `MOVER_SIS`, and never merged into `MOVER`.
+# Registered with MEDS-Extract's generic runner as `MOVER_SIS`; over the unpacked archive's `EMR` folder:
+#
+#     meds-extract-run spec=MOVER_SIS do_download=false input_dir=$RAW/EMR output_dir=$MEDS_OUTPUT_DIR
+#
+# Dataset notes that shape the mapping below (README, "MOVER_SIS: the SIS EMR"):
+#   * A subject is a surgery: the `PID` of `patient_information`, which has one row per PID. SIS does not
+#     link the surgeries of one patient, so every subject has one surgery, and the dataset has no
+#     outcomes (no death, length of stay, ICU stay or complication). It suits tasks within a surgery.
+#   * `subject_id` is the surgery's rank in the sorted list of its ids, written by the
+#     `mover_sis_side_tables` pre-stage as the `subjects` side table, which every table joins on `PID`.
+#     A spreadsheet rewrote some ids in scientific notation (`1.23E+15`); the side table maps every
+#     spelling of a surgery's id to its `subject_id` (MOVER_MEDS.sis_pre_MEDS.repair_ids). A row whose
+#     PID names no surgery of `patient_information` finds no `subject_id` and is left out (logged).
+#   * `\N` marks a missing value, in most columns. Every time and number is parsed non-strictly
+#     (`::?`), so `\N` is null; the pre-stage stops the run if any other value does not parse, so
+#     nothing else is dropped unnoticed. Times are at minute resolution, in two layouts: `%m/%d/%y %H:%M`
+#     (patient_information, patient_medication, patient_ventilator and some rows of
+#     patient_observations) and `%Y-%m-%d %H:%M:%S` (the rest).
+#   * The wide tables (labs, vitals, observations, ventilator) give one event per filled cell: one block
+#     per column, whose code is null, so that the row gives no event, where the cell is missing. The unit
+#     is the code's metadata, not part of the code: MOVER documents none of these units, so they are
+#     inferred from the values (README, "Units").
+#   * Values are kept as recorded, artefacts included (README, "Artefacts"): MOVER marks no value as
+#     invalid, and which values are artefacts depends on the task. In particular the invasive pressures
+#     have values at or below 0 and very high values from zeroing and flushing the line, HRe is 0 when the
+#     ECG lost the signal and ETC02 is 0 before intubation. No value of the release is a sentinel.
+#   * `patient_ventilator` stops at 1,048,575 rows, the row limit of a spreadsheet: it is truncated and
+#     covers about 29% of the surgeries (all of them from June 2016 to December 2017, the last one cut
+#     off). A surgery without `VENT//…` events may have been ventilated.
+#   * Fluids and blood products are recorded twice, as an intake (`IO//INPUT//…`, patient_input_output)
+#     and as a medication (`MEDICATION//…`, patient_medication), under different names. Both are kept;
+#     count one of them, not both.
+#   * Names that become part of a code are stripped of surrounding whitespace (`UNK` where missing or
+#     blank). Drug names also have runs of whitespace collapsed (`Propofol  drip`), by the pre-stage's
+#     `drug_names` side table: dftly has no replace function.
+#   * The free text `Procedure` (cleaned of extra whitespace and line breaks by the pre-stage) is only
+#     ever a `text_value`, never part of a code.
+
+sources:
+  # MOVER has no release number. This string stands for the SIS EMR archive: the date of its newest
+  # tables. The download from MOVER's server (as for the EPIC spec) is not declared yet: it needs the
+  # SHA-256 and the folder layout of the tested `sis_emr.tar.gz`.
+  dataset_version: "sis_emr-2023-02-23"
+
+etl:
+  # Keep it equal to the entry-point name.
+  dataset_name: MOVER_SIS
+  n_subjects_per_shard: 1000
+  cleanup_intermediates: true
+  license: MOVER data use agreement (UCI-OR Data UCI Agreement, https://mover.ics.uci.edu/download.html)
+  description_uri: https://mover.ics.uci.edu/
+  # Run before convert_to_parquet: checks the release and writes the `subjects`, `drug_names`,
+  # `procedures` and `io_types` side tables that the tables below join (MOVER_MEDS.sis_pre_MEDS).
+  pre_stages:
+    - mover_sis_side_tables
+  # After the canonical stages: suMEDS links the medication codes, which end in their unit, to the code
+  # without it, and writes every `unit` in UCUM (the spelling as recorded stays in `unit_source_value`).
+  # No `sumeds_enrich`: SIS names no vocabulary code (no ICD, LOINC or ATC) for suMEDS to resolve.
+  post_stages:
+    - sumeds_link_unit_siblings:
+        link_single_units: true
+    - sumeds_normalize_units
+
+# Every table joins the `subjects` side table on PID, which brings `subject_id`.
+_defaults:
+  subject_id: $subject_id
+
+# ------------------------------------------------------------------------------------------------
+# patient_information: one row per surgery (PID): demographics, the operating-room and surgery times,
+# and the procedure as free text.
+# ------------------------------------------------------------------------------------------------
+patient_information:
+  _table:
+    joins:
+      # Written by the `mover_sis_side_tables` pre-stage; the release has no such tables.
+      subjects:
+        left_on: _pid
+        right_on: PID
+        cols: [subject_id]
+      procedures:
+        left_on: _pid
+        right_on: PID
+        cols: [procedure]
+    cols:
+      # The id as text, as the side tables hold it (a table whose ids are all digits is read as numbers).
+      _pid: $PID::str
+      or_start_t: '$OR_start::?"%m/%d/%y %H:%M"'
+      or_end_t: '$OR_end::?"%m/%d/%y %H:%M"'
+      surgery_start_t: '$Surgery_start::?"%m/%d/%y %H:%M"'
+      surgery_end_t: '$Surgery_end::?"%m/%d/%y %H:%M"'
+      # 365.25 days in microseconds, so that the half year is exact.
+      birth_t: "$or_start_t - (($Age::?float64 + 0.5) * 31557600000000)::microseconds"
+      _sex: '(extract /(?s)\S(?:.*\S)?/ from $Gender::str) ?? "UNK"'
+  sex:
+    code: 'f"SEX//{$_sex}"'
+    time: null
+    _metadata:
+      _self:
+        description: >-
+          f"Sex of the patient: {$_sex} (MOVER SIS patient_information.Gender)"
+  birth:
+    code: '"MEDS_BIRTH"'
+    time: $birth_t
+    _metadata:
+      _self:
+        description: >-
+          "Birth (MEDS standard code); estimated as the entry to the operating room minus the age
+          plus half a year (MOVER SIS patient_information.Age, in whole years and not capped), so it is
+          uncertain by half a year"
+  or_in:
+    code: '"OR_IN"'
+    time: $or_start_t
+    _metadata:
+      _self:
+        description: '"Patient entered the operating room (MOVER SIS patient_information.OR_start)"'
+  or_out:
+    code: '"OR_OUT"'
+    time: $or_end_t
+    _metadata:
+      _self:
+        description: '"Patient left the operating room (MOVER SIS patient_information.OR_end)"'
+  # A surgery is two codes, `SURGERY//START` and `SURGERY//END`, the spelling the MEDS ETLs use for the
+  # two ends of an interval.
+  surgery_start:
+    code: '"SURGERY//START"'
+    time: $surgery_start_t
+    _metadata:
+      _self:
+        description: '"Start of the surgery (MOVER SIS patient_information.Surgery_start)"'
+  surgery_end:
+    code: '"SURGERY//END"'
+    time: $surgery_end_t
+    _metadata:
+      _self:
+        description: '"End of the surgery (MOVER SIS patient_information.Surgery_end)"'
+  procedure:
+    # Free text: in text_value only. A surgery without one gives no event.
+    code: '"PROCEDURE" if ($procedure ?? "") != ""'
+    time: $or_start_t
+    text_value: $procedure
+    _metadata:
+      _self:
+        description: >-
+          "Procedure of the surgery, as free text in text_value (MOVER SIS patient_information.Procedure,
+          with runs of whitespace and line breaks collapsed; placed at the entry to the operating room)"
+  height:
+    code: '"HEIGHT" if $Ht::?float64 > 0'
+    time: $or_start_t
+    numeric_value: $Ht::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Body height in centimetres, recorded for the surgery (MOVER SIS patient_information.Ht;
+          placed at the entry to the operating room)"
+        # MOVER's SIS documentation: "Ht gives the patient height in cm".
+        unit: '"cm"'
+  weight:
+    code: '"WEIGHT" if $Wt::?float64 > 0'
+    time: $or_start_t
+    numeric_value: $Wt::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Body weight in kilograms, recorded for the surgery (MOVER SIS patient_information.Wt; placed
+          at the entry to the operating room)"
+        # MOVER's SIS documentation: "Wt gives the patient weight in kilograms".
+        unit: '"kg"'
+
+# ------------------------------------------------------------------------------------------------
+# patient_medication: one row per administration: a bolus, or an infusion from Start_time to End_time
+# (End_time is `\N` for a bolus). Each drug name has one unit in the tested release.
+# ------------------------------------------------------------------------------------------------
+patient_medication:
+  _table:
+    joins:
+      subjects:
+        left_on: _pid
+        right_on: PID
+        cols: [subject_id]
+      # Written by the pre-stage: the drug name stripped and with runs of whitespace collapsed.
+      drug_names:
+        key: Drug_name
+        cols: [drug]
+    cols:
+      _pid: $PID::str
+      start_t: '$Start_time::?"%m/%d/%y %H:%M"'
+      end_t: '$End_time::?"%m/%d/%y %H:%M"'
+      # The unit as the code's last segment: stripped, and `UNK` where it is missing or blank.
+      _unit: '(extract /(?s)\S(?:.*\S)?/ from $Drug_units::str) ?? "UNK"'
+  medication:
+    # numeric_value is the dose in the unit that ends the code: for an infusion, the amount given from
+    # Start_time to End_time (a propofol infusion of about 80 minutes has a median dose of about 500,000
+    # mcg), not a rate.
+    code: 'f"MEDICATION//{$drug ?? ''UNK''}//{$_unit}"'
+    time: $start_t
+    numeric_value: $Dose::?float64
+    _metadata:
+      _self:
+        description: >-
+          f"Medication given: {$drug ?? 'UNK'} (MOVER SIS patient_medication.Drug_name, at Start_time).
+          numeric_value is the dose (Dose); for an infusion, a row with an End_time, the total amount
+          given until then"
+        unit: $Drug_units::str
+  medication_end:
+    # The end of an infusion: only the rows with an End_time.
+    code: 'f"MEDICATION//END//{$drug ?? ''UNK''}"'
+    time: $end_t
+    _metadata:
+      _self:
+        description: >-
+          f"End of an infusion: {$drug ?? 'UNK'} (MOVER SIS patient_medication.Drug_name, at End_time)"
+
+# ------------------------------------------------------------------------------------------------
+# patient_input_output: fluid intake (positive Volume) and output (negative Volume), in mL.
+# ------------------------------------------------------------------------------------------------
+patient_input_output:
+  _table:
+    joins:
+      subjects:
+        left_on: _pid
+        right_on: PID
+        cols: [subject_id]
+      # Written by the pre-stage: the direction the non-zero volumes of the type share.
+      io_types:
+        key: Type
+        cols: [io_direction]
+    cols:
+      _pid: $PID::str
+      io_t: '$IO_datetime::?"%Y-%m-%d %H:%M:%S"'
+      _volume: $Volume::?float64
+      # The sign gives the direction; a volume of 0 has none and takes its type's.
+      _direction: >-
+        "OUTPUT" if $_volume < 0 else ("INPUT" if $_volume > 0 else ($io_direction ?? "UNK"))
+      _type: '(extract /(?s)\S(?:.*\S)?/ from $Type::str) ?? "UNK"'
+  io:
+    code: 'f"IO//{$_direction}//{$_type}" if $_volume == $_volume'
+    time: $io_t
+    numeric_value: max($_volume, -$_volume)
+    _metadata:
+      _self:
+        description: >-
+          f"Fluid intake or output, {$_direction}: {$_type} (MOVER SIS patient_input_output.Type, at
+          IO_datetime; INPUT for an intake, OUTPUT for an output, from the sign of Volume; a volume of 0
+          takes the direction of its type's other volumes, UNK if it has none). numeric_value is the
+          volume in mL. Fluids and blood products are also recorded as medications"
+        # Not documented by MOVER; inferred from the values (a unit of blood product is about 300).
+        unit: '"mL"'
+
+# ------------------------------------------------------------------------------------------------
+# patient_a_line: placements of an arterial line.
+# ------------------------------------------------------------------------------------------------
+patient_a_line:
+  _table:
+    joins:
+      subjects:
+        left_on: _pid
+        right_on: PID
+        cols: [subject_id]
+    cols:
+      _pid: $PID::str
+      placement_t: '$PlacementTime::?"%Y-%m-%d %H:%M:%S"'
+      _location: '(extract /(?s)\S(?:.*\S)?/ from $Location::str) ?? "UNK"'
+      _laterality: '(extract /(?s)\S(?:.*\S)?/ from $Laterality::str) ?? "UNK"'
+  a_line:
+    code: 'f"A_LINE_PLACEMENT//{$_location}//{$_laterality}"'
+    time: $placement_t
+    _metadata:
+      _self:
+        description: >-
+          f"Arterial line placed; site: {$_location}, side: {$_laterality} (MOVER SIS
+          patient_a_line.Location and Laterality, at PlacementTime)"
+
+# ------------------------------------------------------------------------------------------------
+# patient_procedure_events: timed events of the anesthesia record.
+# ------------------------------------------------------------------------------------------------
+patient_procedure_events:
+  _table:
+    joins:
+      subjects:
+        left_on: _pid
+        right_on: PID
+        cols: [subject_id]
+    cols:
+      _pid: $PID::str
+      event_t: '$Event_time::?"%Y-%m-%d %H:%M:%S"'
+      _event: '(extract /(?s)\S(?:.*\S)?/ from $Event_name::str) ?? "UNK"'
+  procedure_event:
+    code: 'f"PROCEDURE_EVENT//{$_event}"'
+    time: $event_t
+    _metadata:
+      _self:
+        description: >-
+          f"Perioperative event: {$_event} (MOVER SIS patient_procedure_events.Event_name, at Event_time)"
+
+# ------------------------------------------------------------------------------------------------
+# patient_labs: blood gas panels, one row per sample with one column per result (wide).
+# ------------------------------------------------------------------------------------------------
+patient_labs:
+  _table:
+    joins:
+      subjects:
+        left_on: _pid
+        right_on: PID
+        cols: [subject_id]
+    cols:
+      _pid: $PID::str
+      obs_t: '$Obs_time::?"%Y-%m-%d %H:%M:%S"'
+  na:
+    code: '"LAB//Na" if $Na::?float64 == $Na::?float64'
+    time: $obs_t
+    numeric_value: $Na::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Sodium in mmol/L (MOVER SIS patient_labs.Na; unit inferred from the values; MOVER does not
+          document it)"
+        unit: '"mmol/L"'
+  k:
+    code: '"LAB//K" if $K::?float64 == $K::?float64'
+    time: $obs_t
+    numeric_value: $K::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Potassium in mmol/L (MOVER SIS patient_labs.K; unit inferred from the values; MOVER does not
+          document it)"
+        unit: '"mmol/L"'
+  ca:
+    code: '"LAB//Ca" if $Ca::?float64 == $Ca::?float64'
+    time: $obs_t
+    numeric_value: $Ca::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Calcium, ionized in mg/dL (MOVER SIS patient_labs.Ca; unit inferred from the values; MOVER
+          does not document it)"
+        unit: '"mg/dL"'
+  gluc:
+    code: '"LAB//Gluc" if $Gluc::?float64 == $Gluc::?float64'
+    time: $obs_t
+    numeric_value: $Gluc::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Glucose in mg/dL (MOVER SIS patient_labs.Gluc; unit inferred from the values; MOVER does not
+          document it)"
+        unit: '"mg/dL"'
+  ph:
+    code: '"LAB//Ph" if $Ph::?float64 == $Ph::?float64'
+    time: $obs_t
+    numeric_value: $Ph::?float64
+    _metadata:
+      _self:
+        description: >-
+          "pH (MOVER SIS patient_labs.Ph)"
+        unit: '"[pH]"'
+  pco2:
+    code: '"LAB//PCO2" if $PCO2::?float64 == $PCO2::?float64'
+    time: $obs_t
+    numeric_value: $PCO2::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Partial pressure of carbon dioxide in mmHg (MOVER SIS patient_labs.PCO2; unit inferred from
+          the values; MOVER does not document it)"
+        unit: '"mmHg"'
+  po2:
+    code: '"LAB//PO2" if $PO2::?float64 == $PO2::?float64'
+    time: $obs_t
+    numeric_value: $PO2::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Partial pressure of oxygen in mmHg (MOVER SIS patient_labs.PO2; unit inferred from the values;
+          MOVER does not document it)"
+        unit: '"mmHg"'
+  be:
+    code: '"LAB//BE" if $BE::?float64 == $BE::?float64'
+    time: $obs_t
+    numeric_value: $BE::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Base excess in mmol/L (MOVER SIS patient_labs.BE; unit inferred from the values; MOVER does
+          not document it); the release has no negative value, so a base deficit is likely written
+          without its sign"
+        unit: '"mmol/L"'
+  hco3:
+    code: '"LAB//HCO3" if $HCO3::?float64 == $HCO3::?float64'
+    time: $obs_t
+    numeric_value: $HCO3::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Bicarbonate in mmol/L (MOVER SIS patient_labs.HCO3; unit inferred from the values; MOVER does
+          not document it)"
+        unit: '"mmol/L"'
+  hgb:
+    code: '"LAB//HgB" if $HgB::?float64 == $HgB::?float64'
+    time: $obs_t
+    numeric_value: $HgB::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Hemoglobin in g/dL (MOVER SIS patient_labs.HgB; unit inferred from the values; MOVER does not
+          document it)"
+        unit: '"g/dL"'
+
+# ------------------------------------------------------------------------------------------------
+# patient_vitals: monitor values once a minute (wide).
+# ------------------------------------------------------------------------------------------------
+patient_vitals:
+  _table:
+    joins:
+      subjects:
+        left_on: _pid
+        right_on: PID
+        cols: [subject_id]
+    cols:
+      _pid: $PID::str
+      obs_t: '$Obs_time::?"%Y-%m-%d %H:%M:%S"'
+  hre:
+    code: '"VITAL//HRe" if $HRe::?float64 == $HRe::?float64'
+    time: $obs_t
+    numeric_value: $HRe::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Heart rate from the ECG in per minute (MOVER SIS patient_vitals.HRe; unit inferred from the
+          values; MOVER does not document it); 0 where the ECG lost the signal"
+        unit: '"/min"'
+  hrp:
+    code: '"VITAL//HRp" if $HRp::?float64 == $HRp::?float64'
+    time: $obs_t
+    numeric_value: $HRp::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Heart rate from pulse oximetry in per minute (MOVER SIS patient_vitals.HRp; unit inferred from
+          the values; MOVER does not document it)"
+        unit: '"/min"'
+  nsbp:
+    code: '"VITAL//nSBP" if $nSBP::?float64 == $nSBP::?float64'
+    time: $obs_t
+    numeric_value: $nSBP::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Non-invasive systolic blood pressure (cuff) in mmHg (MOVER SIS patient_vitals.nSBP; unit
+          inferred from the values; MOVER does not document it)"
+        unit: '"mmHg"'
+  nmap:
+    code: '"VITAL//nMAP" if $nMAP::?float64 == $nMAP::?float64'
+    time: $obs_t
+    numeric_value: $nMAP::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Non-invasive mean arterial pressure (cuff) in mmHg (MOVER SIS patient_vitals.nMAP; unit
+          inferred from the values; MOVER does not document it)"
+        unit: '"mmHg"'
+  ndbp:
+    code: '"VITAL//nDBP" if $nDBP::?float64 == $nDBP::?float64'
+    time: $obs_t
+    numeric_value: $nDBP::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Non-invasive diastolic blood pressure (cuff) in mmHg (MOVER SIS patient_vitals.nDBP; unit
+          inferred from the values; MOVER does not document it)"
+        unit: '"mmHg"'
+  sp02:
+    code: '"VITAL//SP02" if $SP02::?float64 == $SP02::?float64'
+    time: $obs_t
+    numeric_value: $SP02::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Peripheral oxygen saturation (SpO2) in % (MOVER SIS patient_vitals.SP02; unit inferred from
+          the values; MOVER does not document it)"
+        unit: '"%"'
+
+# ------------------------------------------------------------------------------------------------
+# patient_observations: invasive pressures, cardiac output, temperatures, cerebral oximetry and more,
+# once a minute (wide). The cardiac output rows are written in the other time layout.
+# ------------------------------------------------------------------------------------------------
+patient_observations:
+  _table:
+    joins:
+      subjects:
+        left_on: _pid
+        right_on: PID
+        cols: [subject_id]
+    cols:
+      _pid: $PID::str
+      obs_t: 'coalesce($Obs_time::?"%Y-%m-%d %H:%M:%S", $Obs_time::?"%m/%d/%y %H:%M")'
+  svv:
+    code: '"OBSERVATION//SVV" if $SVV::?float64 == $SVV::?float64'
+    time: $obs_t
+    numeric_value: $SVV::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Stroke volume variation in % (MOVER SIS patient_observations.SVV; unit inferred from the
+          values; MOVER does not document it)"
+        unit: '"%"'
+  paps:
+    code: '"OBSERVATION//PAPs" if $PAPs::?float64 == $PAPs::?float64'
+    time: $obs_t
+    numeric_value: $PAPs::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Pulmonary artery pressure, systolic in mmHg (MOVER SIS patient_observations.PAPs; unit
+          inferred from the values; MOVER does not document it); values at or below 0 and very high
+          values come from zeroing and flushing the line, and are kept"
+        unit: '"mmHg"'
+  papm:
+    code: '"OBSERVATION//PAPm" if $PAPm::?float64 == $PAPm::?float64'
+    time: $obs_t
+    numeric_value: $PAPm::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Pulmonary artery pressure, mean in mmHg (MOVER SIS patient_observations.PAPm; unit inferred
+          from the values; MOVER does not document it); values at or below 0 and very high values come
+          from zeroing and flushing the line, and are kept"
+        unit: '"mmHg"'
+  papd:
+    code: '"OBSERVATION//PAPd" if $PAPd::?float64 == $PAPd::?float64'
+    time: $obs_t
+    numeric_value: $PAPd::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Pulmonary artery pressure, diastolic in mmHg (MOVER SIS patient_observations.PAPd; unit
+          inferred from the values; MOVER does not document it); values at or below 0 and very high
+          values come from zeroing and flushing the line, and are kept"
+        unit: '"mmHg"'
+  lapm:
+    code: '"OBSERVATION//LAPm" if $LAPm::?float64 == $LAPm::?float64'
+    time: $obs_t
+    numeric_value: $LAPm::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Left atrial pressure, mean in mmHg (MOVER SIS patient_observations.LAPm; unit inferred from
+          the values; MOVER does not document it); values at or below 0 and very high values come from
+          zeroing and flushing the line, and are kept"
+        unit: '"mmHg"'
+  co:
+    code: '"OBSERVATION//CO" if $CO::?float64 == $CO::?float64'
+    time: $obs_t
+    numeric_value: $CO::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Cardiac output in L/min (MOVER SIS patient_observations.CO; unit inferred from the values;
+          MOVER does not document it)"
+        unit: '"L/min"'
+  cer_ox_r:
+    code: '"OBSERVATION//Cer_ox_r" if $Cer_ox_r::?float64 == $Cer_ox_r::?float64'
+    time: $obs_t
+    numeric_value: $Cer_ox_r::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Cerebral oximetry, right hemisphere in % (MOVER SIS patient_observations.Cer_ox_r; unit
+          inferred from the values; MOVER does not document it)"
+        unit: '"%"'
+  cer_ox_l:
+    code: '"OBSERVATION//Cer_ox_l" if $Cer_ox_l::?float64 == $Cer_ox_l::?float64'
+    time: $obs_t
+    numeric_value: $Cer_ox_l::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Cerebral oximetry, left hemisphere in % (MOVER SIS patient_observations.Cer_ox_l; unit
+          inferred from the values; MOVER does not document it)"
+        unit: '"%"'
+  temp:
+    code: '"OBSERVATION//Temp" if $Temp::?float64 == $Temp::?float64'
+    time: $obs_t
+    numeric_value: $Temp::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Body temperature, first sensor in degrees Celsius (MOVER SIS patient_observations.Temp; unit
+          inferred from the values; MOVER does not document it)"
+        unit: '"Cel"'
+  temp2:
+    code: '"OBSERVATION//Temp2" if $Temp2::?float64 == $Temp2::?float64'
+    time: $obs_t
+    numeric_value: $Temp2::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Body temperature, second sensor in degrees Celsius (MOVER SIS patient_observations.Temp2; unit
+          inferred from the values; MOVER does not document it)"
+        unit: '"Cel"'
+  tof:
+    code: '"OBSERVATION//TOF" if $TOF::?float64 == $TOF::?float64'
+    time: $obs_t
+    numeric_value: $TOF::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Train-of-four count (neuromuscular blockade), 0 to 4 (MOVER SIS patient_observations.TOF); a
+          few values above 4 are kept as recorded"
+  sbp_fem:
+    code: '"OBSERVATION//SBP_FEM" if $SBP_FEM::?float64 == $SBP_FEM::?float64'
+    time: $obs_t
+    numeric_value: $SBP_FEM::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Femoral arterial line, systolic pressure in mmHg (MOVER SIS patient_observations.SBP_FEM; unit
+          inferred from the values; MOVER does not document it); values at or below 0 and very high
+          values come from zeroing and flushing the line, and are kept"
+        unit: '"mmHg"'
+  map_fem:
+    code: '"OBSERVATION//MAP_FEM" if $MAP_FEM::?float64 == $MAP_FEM::?float64'
+    time: $obs_t
+    numeric_value: $MAP_FEM::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Femoral arterial line, mean pressure in mmHg (MOVER SIS patient_observations.MAP_FEM; unit
+          inferred from the values; MOVER does not document it); values at or below 0 and very high
+          values come from zeroing and flushing the line, and are kept"
+        unit: '"mmHg"'
+  dbp_fem:
+    code: '"OBSERVATION//DBP_FEM" if $DBP_FEM::?float64 == $DBP_FEM::?float64'
+    time: $obs_t
+    numeric_value: $DBP_FEM::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Femoral arterial line, diastolic pressure in mmHg (MOVER SIS patient_observations.DBP_FEM;
+          unit inferred from the values; MOVER does not document it); values at or below 0 and very high
+          values come from zeroing and flushing the line, and are kept"
+        unit: '"mmHg"'
+  icpm:
+    code: '"OBSERVATION//ICPm" if $ICPm::?float64 == $ICPm::?float64'
+    time: $obs_t
+    numeric_value: $ICPm::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Intracranial pressure, mean in mmHg (MOVER SIS patient_observations.ICPm; unit inferred from
+          the values; MOVER does not document it); values far above any intracranial pressure are kept as
+          recorded"
+        unit: '"mmHg"'
+  sbp_art:
+    code: '"OBSERVATION//SBP_ART" if $SBP_ART::?float64 == $SBP_ART::?float64'
+    time: $obs_t
+    numeric_value: $SBP_ART::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Radial arterial line, systolic pressure in mmHg (MOVER SIS patient_observations.SBP_ART; unit
+          inferred from the values; MOVER does not document it); values at or below 0 and very high
+          values come from zeroing and flushing the line, and are kept"
+        unit: '"mmHg"'
+  map_art:
+    code: '"OBSERVATION//MAP_ART" if $MAP_ART::?float64 == $MAP_ART::?float64'
+    time: $obs_t
+    numeric_value: $MAP_ART::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Radial arterial line, mean pressure in mmHg (MOVER SIS patient_observations.MAP_ART; unit
+          inferred from the values; MOVER does not document it); values at or below 0 and very high
+          values come from zeroing and flushing the line, and are kept"
+        unit: '"mmHg"'
+  dbp_art:
+    code: '"OBSERVATION//DBP_ART" if $DBP_ART::?float64 == $DBP_ART::?float64'
+    time: $obs_t
+    numeric_value: $DBP_ART::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Radial arterial line, diastolic pressure in mmHg (MOVER SIS patient_observations.DBP_ART; unit
+          inferred from the values; MOVER does not document it); values at or below 0 and very high
+          values come from zeroing and flushing the line, and are kept"
+        unit: '"mmHg"'
+  cvpm:
+    code: '"OBSERVATION//CVPm" if $CVPm::?float64 == $CVPm::?float64'
+    time: $obs_t
+    numeric_value: $CVPm::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Central venous pressure, mean in mmHg (MOVER SIS patient_observations.CVPm; unit inferred from
+          the values; MOVER does not document it); values at or below 0 and very high values come from
+          zeroing and flushing the line, and are kept"
+        unit: '"mmHg"'
+
+# ------------------------------------------------------------------------------------------------
+# patient_ventilator: anesthesia machine and ventilator values, once a minute (wide).
+# TRUNCATED: the table stops at 1,048,575 rows, the row limit of a spreadsheet, and covers about 29% of
+# the surgeries (June 2016 to December 2017, the last one cut off). Every VENT code's description says so.
+# The volatile agent (Agent: S, D, I, or N where no agent is measured) is part of the code of its two
+# concentrations, whose values mean different things per agent.
+# ------------------------------------------------------------------------------------------------
+patient_ventilator:
+  _table:
+    joins:
+      subjects:
+        left_on: _pid
+        right_on: PID
+        cols: [subject_id]
+    cols:
+      _pid: $PID::str
+      obs_t: '$Obs_time::?"%m/%d/%y %H:%M"'
+      _agent: '(extract /(?s)\S(?:.*\S)?/ from $Agent::str) ?? "UNK"'
+  agent_fi:
+    code: 'f"VENT//Agent_Fi//{$_agent}" if $Agent_Fi::?float64 == $Agent_Fi::?float64'
+    time: $obs_t
+    numeric_value: $Agent_Fi::?float64
+    _metadata:
+      _self:
+        description: >-
+          f"Inspired concentration of the volatile anesthetic agent {$_agent} (S sevoflurane, D
+          desflurane, I isoflurane; letters not documented by MOVER) in % (MOVER SIS
+          patient_ventilator.Agent_Fi and Agent; unit inferred from the values); patient_ventilator is
+          truncated at a spreadsheet's row limit and covers about 29% of the surgeries"
+        unit: '"%"'
+  agent_et:
+    code: 'f"VENT//Agent_Et//{$_agent}" if $Agent_Et::?float64 == $Agent_Et::?float64'
+    time: $obs_t
+    numeric_value: $Agent_Et::?float64
+    _metadata:
+      _self:
+        description: >-
+          f"End-tidal concentration of the volatile anesthetic agent {$_agent} (S sevoflurane, D
+          desflurane, I isoflurane; letters not documented by MOVER) in % (MOVER SIS
+          patient_ventilator.Agent_Et and Agent; unit inferred from the values); patient_ventilator is
+          truncated at a spreadsheet's row limit and covers about 29% of the surgeries"
+        unit: '"%"'
+  etc02:
+    code: '"VENT//ETC02" if $ETC02::?float64 == $ETC02::?float64'
+    time: $obs_t
+    numeric_value: $ETC02::?float64
+    _metadata:
+      _self:
+        description: >-
+          "End-tidal carbon dioxide in mmHg (MOVER SIS patient_ventilator.ETC02; unit inferred from the
+          values; MOVER does not document it); 0 when no CO2 is detected, e.g. before intubation;
+          patient_ventilator is truncated at a spreadsheet's row limit and covers about 29% of the
+          surgeries"
+        unit: '"mmHg"'
+  fic02:
+    code: '"VENT//FIC02" if $FIC02::?float64 == $FIC02::?float64'
+    time: $obs_t
+    numeric_value: $FIC02::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Inspired carbon dioxide in mmHg (MOVER SIS patient_ventilator.FIC02; unit inferred from the
+          values; MOVER does not document it); patient_ventilator is truncated at a spreadsheet's row
+          limit and covers about 29% of the surgeries"
+        unit: '"mmHg"'
+  tv:
+    code: '"VENT//TV" if $TV::?float64 == $TV::?float64'
+    time: $obs_t
+    numeric_value: $TV::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Tidal volume in mL (MOVER SIS patient_ventilator.TV; unit inferred from the values; MOVER does
+          not document it); patient_ventilator is truncated at a spreadsheet's row limit and covers about
+          29% of the surgeries"
+        unit: '"mL"'
+  rr:
+    code: '"VENT//RR" if $RR::?float64 == $RR::?float64'
+    time: $obs_t
+    numeric_value: $RR::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Respiratory rate in per minute (MOVER SIS patient_ventilator.RR; unit inferred from the
+          values; MOVER does not document it); patient_ventilator is truncated at a spreadsheet's row
+          limit and covers about 29% of the surgeries"
+        unit: '"/min"'
+  peep:
+    code: '"VENT//PEEP" if $PEEP::?float64 == $PEEP::?float64'
+    time: $obs_t
+    numeric_value: $PEEP::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Positive end-expiratory pressure in cmH2O (MOVER SIS patient_ventilator.PEEP; unit inferred
+          from the values; MOVER does not document it); patient_ventilator is truncated at a
+          spreadsheet's row limit and covers about 29% of the surgeries"
+        unit: '"cm[H2O]"'
+  pip:
+    code: '"VENT//PIP" if $PIP::?float64 == $PIP::?float64'
+    time: $obs_t
+    numeric_value: $PIP::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Peak inspiratory pressure in cmH2O (MOVER SIS patient_ventilator.PIP; unit inferred from the
+          values; MOVER does not document it); patient_ventilator is truncated at a spreadsheet's row
+          limit and covers about 29% of the surgeries"
+        unit: '"cm[H2O]"'
+  fin20:
+    code: '"VENT//FIN20" if $FIN20::?float64 == $FIN20::?float64'
+    time: $obs_t
+    numeric_value: $FIN20::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Inspired nitrous oxide in % (MOVER SIS patient_ventilator.FIN20; unit inferred from the
+          values; MOVER does not document it); a few values above 100 are kept as recorded;
+          patient_ventilator is truncated at a spreadsheet's row limit and covers about 29% of the
+          surgeries"
+        unit: '"%"'
+  etn20:
+    code: '"VENT//ETN20" if $ETN20::?float64 == $ETN20::?float64'
+    time: $obs_t
+    numeric_value: $ETN20::?float64
+    _metadata:
+      _self:
+        description: >-
+          "End-tidal nitrous oxide in % (MOVER SIS patient_ventilator.ETN20; unit inferred from the
+          values; MOVER does not document it); a few values above 100 are kept as recorded;
+          patient_ventilator is truncated at a spreadsheet's row limit and covers about 29% of the
+          surgeries"
+        unit: '"%"'
+  fi02:
+    code: '"VENT//FI02" if $FI02::?float64 == $FI02::?float64'
+    time: $obs_t
+    numeric_value: $FI02::?float64
+    _metadata:
+      _self:
+        description: >-
+          "Inspired oxygen fraction in % (MOVER SIS patient_ventilator.FI02; unit inferred from the
+          values; MOVER does not document it); patient_ventilator is truncated at a spreadsheet's row
+          limit and covers about 29% of the surgeries"
+        unit: '"%"'
+  et02:
+    code: '"VENT//ET02" if $ET02::?float64 == $ET02::?float64'
+    time: $obs_t
+    numeric_value: $ET02::?float64
+    _metadata:
+      _self:
+        description: >-
+          "End-tidal oxygen in % (MOVER SIS patient_ventilator.ET02; unit inferred from the values; MOVER
+          does not document it); patient_ventilator is truncated at a spreadsheet's row limit and covers
+          about 29% of the surgeries"
+        unit: '"%"'
