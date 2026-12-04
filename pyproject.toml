@@ -57,6 +57,8 @@ dev = [
 # provenance metadata is stamped with this package's version.
 [project.entry-points."MEDS_extract.pipelines"]
 "MOVER" = "MOVER_MEDS:event_configs.yaml"
+# MOVER's SIS EMR (2015-2017), another source system with its own ids: a separate MEDS dataset.
+"MOVER_SIS" = "MOVER_MEDS:sis_event_configs.yaml"
 
 # Registers the suMEDS rules under the same name, so the spec's `sumeds_enrich` stage and
 # `suMEDS-enrich --rules MOVER` find them.
@@ -67,6 +69,7 @@ dev = [
 # table over its own rows, so the patient ids, the birth inputs and one name per code come from here.
 [project.entry-points."MEDS_transforms.stages"]
 mover_side_tables = "MOVER_MEDS.pre_MEDS:main"
+mover_sis_side_tables = "MOVER_MEDS.sis_pre_MEDS:main"
 
 # The spec and the rules are not Python files, so they must be listed, or installed wheels lack them.
 [tool.setuptools.package-data]

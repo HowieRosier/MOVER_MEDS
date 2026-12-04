@@ -16,8 +16,10 @@ Operating Room Vitals and Events Repository of the University of California, Irv
 into the [MEDS format](https://medical-event-data-standard.github.io/). MOVER holds the records of adult
 patients who had surgery at the UCI Medical Center. Its EPIC dataset, the part recorded in the EPIC EHR
 system, which the center used from 2017 to 2022, holds 39,685 patients and 64,354 surgeries
-([Samad et al. 2023](https://doi.org/10.1093/jamiaopen/ooad084)). MOVER's other EHR dataset (SIS), the
-EPIC patient measurements table and the waveforms are not converted. The package was built from the
+([Samad et al. 2023](https://doi.org/10.1093/jamiaopen/ooad084)). MOVER's other EHR dataset (SIS) is
+converted by a second spec into a separate MEDS dataset, `MOVER_SIS` (see
+[MOVER_SIS: the SIS EMR](#mover_sis-the-sis-emr)); the EPIC patient measurements table and the waveforms are
+not converted. The package was built from the
 [ETL_MEDS_Template](https://github.com/Medical-Event-Data-Standard/ETL_MEDS_Template) and uses the
 config-only layout of [MEDS-Extract](https://github.com/mmcdermott/MEDS_extract) with one small pre-stage,
 and [suMEDS](https://github.com/rvandewater/suMEDS) enriches its code metadata.
@@ -455,6 +457,166 @@ Properties of the release, measured on the full archive (MD5 above) and its buil
 - **Two-digit years.** `patient_information`, `patient_lda` and `patient_procedure events` write their times
     as `%m/%d/%y %H:%M`; `patient_labs` and `patient_medications` as `%Y-%m-%d %H:%M:%S`. All are parsed
     strictly: a value in another layout stops the run instead of dropping the row.
+
+## MOVER_SIS: the SIS EMR
+
+MOVER's second EHR dataset holds the surgeries of 2015 to 2017, recorded in the SIS system before the center
+moved to EPIC (`sis_emr.tar.gz`, about 54 MB). It is another source system, with ids that link to nothing in
+the EPIC dataset, and its subject means something else (a surgery, not a patient). So it is converted to a
+MEDS dataset of its own, `MOVER_SIS`, by a second spec,
+[`src/MOVER_MEDS/sis_event_configs.yaml`](src/MOVER_MEDS/sis_event_configs.yaml), with its own pre-stage,
+[`src/MOVER_MEDS/sis_pre_MEDS.py`](src/MOVER_MEDS/sis_pre_MEDS.py) (`mover_sis_side_tables`). It is never
+merged into `MOVER`: nothing in the two parts can be matched or de-duplicated across them.
+
+> [!WARNING]
+> **`patient_ventilator` is truncated.** The table stops at exactly 1,048,575 rows, the row limit of a
+> spreadsheet: its last surgery is cut off, and it holds the rows of only 5,574 of the 19,114 surgeries
+> (29 %), all from June 2016 to December 2017. Its `VENT//…` codes are converted, and each one's description
+> says so, but a surgery without `VENT//…` events may well have been ventilated. Do not read the absence of
+> ventilator data as the absence of ventilation, and do not compare ventilator-based features across years.
+
+### Running it
+
+Unpack the archive and point the ETL at its `EMR` folder, the nine CSV tables (`patient_information`,
+`patient_medication`, `patient_labs`, `patient_input_output`, `patient_vitals`, `patient_observations`,
+`patient_ventilator`, `patient_a_line`, `patient_procedure_events`):
+
+```bash
+meds-extract-run spec=MOVER_SIS do_download=false input_dir=/path/to/EMR output_dir=$MEDS_OUTPUT_DIR
+```
+
+The spec does not download the archive yet (`do_download=false` is required). Declaring the download as the
+EPIC spec does (an `http` source with the `MOVER_AUTH` header, the archive's SHA-256 and its `archive_subdir`)
+is a follow-up that needs the tested `sis_emr.tar.gz` itself. The spec names the release
+`sis_emr-2023-02-23`, the date of its newest tables. On the full release the build takes about a minute and
+under 2 GB of memory. After the ETL, suMEDS links the medication codes to the code without their unit and
+writes every unit in UCUM (`sumeds_link_unit_siblings`, `sumeds_normalize_units`). There is no
+`sumeds_enrich` stage: SIS names no vocabulary code (ICD, LOINC, ATC) to resolve.
+
+### Events
+
+`{COLUMN}` is that column's value stripped of surrounding whitespace, or `UNK` where it is missing or blank;
+`{Drug_name}` also has runs of whitespace collapsed to one blank (`Propofol  drip` becomes `Propofol drip`).
+`\N`, the release's missing-value marker, is null. Times are at minute resolution.
+
+| Table and block                               | Code                                                                   | Time                                   | Value                                                                      | Events on the full release |
+| --------------------------------------------- | ---------------------------------------------------------------------- | -------------------------------------- | -------------------------------------------------------------------------- | -------------------------- |
+| `patient_information` `sex`                   | `SEX//{Gender}`                                                        | none (static)                          |                                                                            | 19,114                     |
+| `patient_information` `birth`                 | `MEDS_BIRTH`                                                           | `OR_start` minus (`Age` + half a year) |                                                                            | 19,114                     |
+| `patient_information` `or_in`, `or_out`       | `OR_IN`, `OR_OUT`                                                      | `OR_start`, `OR_end`                   |                                                                            | 19,114 each                |
+| `patient_information` `surgery_start`, `_end` | `SURGERY//START`, `SURGERY//END`                                       | `Surgery_start`, `Surgery_end`         |                                                                            | 19,114 each                |
+| `patient_information` `procedure`             | `PROCEDURE`                                                            | `OR_start`                             | `text_value`: `Procedure`, free text, whitespace and line breaks collapsed | 19,098                     |
+| `patient_information` `height`, `weight`      | `HEIGHT`, `WEIGHT` (if above 0)                                        | `OR_start`                             | `Ht` in cm, `Wt` in kg                                                     | 18,988, 19,096             |
+| `patient_medication` `medication`             | `MEDICATION//{Drug_name}//{Drug_units}`                                | `Start_time`                           | `Dose`; for an infusion, the amount given until `End_time`                 | 373,600                    |
+| `patient_medication` `medication_end`         | `MEDICATION//END//{Drug_name}` (infusions)                             | `End_time`                             |                                                                            | 23,012                     |
+| `patient_input_output` `io`                   | `IO//INPUT//{Type}`, `IO//OUTPUT//{Type}`                              | `IO_datetime`                          | the volume in mL, without its sign                                         | 51,077 and 49,890          |
+| `patient_labs` (10 blocks)                    | `LAB//{column}`                                                        | `Obs_time`                             | the column's value                                                         | 73,114                     |
+| `patient_vitals` (6 blocks)                   | `VITAL//{column}`                                                      | `Obs_time`                             | the column's value                                                         | 12,462,273                 |
+| `patient_observations` (19 blocks)            | `OBSERVATION//{column}`                                                | `Obs_time` (both layouts)              | the column's value                                                         | 6,190,947                  |
+| `patient_ventilator` (12 blocks)              | `VENT//{column}`; `VENT//Agent_Fi//{Agent}`, `VENT//Agent_Et//{Agent}` | `Obs_time`                             | the column's value                                                         | 11,288,021 (truncated)     |
+| `patient_a_line` `a_line`                     | `A_LINE_PLACEMENT//{Location}//{Laterality}`                           | `PlacementTime`                        |                                                                            | 2,951                      |
+| `patient_procedure_events` `procedure_event`  | `PROCEDURE_EVENT//{Event_name}`                                        | `Event_time`                           |                                                                            | 40,697                     |
+
+The four wide tables give one event per filled cell, one block per column, and a missing cell gives no event.
+Their codes are the column names as recorded, also where they spell O as 0 (`VITAL//SP02`, `VENT//ETC02`,
+`VENT//FI02`, `VENT//FIN20`), so that a code names its source column. The volatile agent (`Agent`: `S`, `D`,
+`I`, presumably sevoflurane, desflurane and isoflurane, or `N` where none is measured) is part of the codes of
+its two concentrations, whose values mean different things per agent. The intake and output direction is the
+sign of `Volume`; a volume of 0 (4,980 rows, mostly urine and blood loss) takes the direction of its type's
+other volumes, which in the tested release always share one sign.
+
+On the full release the build has 30,727,448 events of 19,114 subjects (15,291 train, 1,911 tuning, 1,912
+held-out), 454 codes in the data and 632 in `metadata/codes.parquet` (the other 178 are the unit-free
+medication codes suMEDS adds), every one with a description. Every event of a wide table matches a distinct
+filled cell of the raw table. MEDS-Extract merges identical events: the exact duplicate rows of the release
+(16,205 observation rows, 236 medication rows, 104 procedure events, 38 a-line placements, 26 intake and output
+rows) give one event each, as do fewer than 20 medication rows that differ only in their `End_time`, and
+infusions of one drug that end in the same minute give one `MEDICATION//END//…` (23,012 events for 23,440 rows
+with an `End_time`).
+
+### Identifiers and the repaired ids
+
+- **A subject is a surgery**, the `PID` of `patient_information`, which has one row per `PID` (the pre-stage
+    stops the run otherwise). SIS does not link the surgeries of one patient, so every subject has one
+    surgery, and a patient operated twice is two subjects. `subject_id` is the rank of the surgery's id in
+    sorted order, through the pre-stage's `subjects` side table, which a successful run deletes.
+- **Ids in scientific notation are repaired.** A spreadsheet rewrote 16 ids of `patient_information` and
+    `patient_medication` in scientific notation (`1.23E+15`, 3 significant digits), while the other tables
+    carry the intact id; `patient_ventilator` writes fewer than 20 ids with 6 significant digits. As for the
+    EPIC ids (issue #4), a rewritten id is mapped to the one intact id of the other tables that a spreadsheet
+    spells that way (`f"{float(v):.{k}E}"`), is no surgery of its own and is claimed by no other spelling;
+    all 16 are repaired, none is ambiguous, and every spelling of a surgery's id gets its `subject_id`. This
+    keeps 3,304 vital, 2,670 observation, 1,608 ventilator, 86 intake and output, 30 procedure event and 24
+    lab rows (and fewer than 20 a-line rows) that would otherwise be lost. After the repair every row of
+    every table belongs to a surgery of `patient_information`.
+- **No `operation_id`**: the subject is already the surgery.
+
+### Units
+
+MOVER's SIS documentation gives two units: `Ht` in cm and `Wt` in kilograms (confirmed on the
+[documentation pages](https://mover.ics.uci.edu/documentation.html); the EPIC page's "grams (for SIS
+dataset)" contradicts it, and the values are kilograms). Every other unit is **inferred from the values**, and
+each code's description says so: `Na`, `K`, `HCO3`, `BE` in mmol/L, `Ca` (ionized; a median of 4.5) and
+`Gluc` in mg/dL, `HgB` in g/dL, `PCO2` and `PO2` in mmHg, `Ph` in pH units; heart rates and `RR` per minute;
+blood, pulmonary artery, central venous, left atrial and intracranial pressures, `ETC02` and `FIC02` in mmHg;
+`SP02`, `SVV`, cerebral oximetry, `FI02`, `ET02`, `FIN20`, `ETN20` and the agent concentrations in %; `CO` in
+L/min; `Temp` and `Temp2` in degrees Celsius; `TV` in mL; `PEEP` and `PIP` in cmH2O; volumes of intake and
+output in mL. `TOF` is a count (0 to 4) without a unit. A medication's unit is its own `Drug_units` (each drug
+name has one); the `Dose` of an infusion is the total amount given from `Start_time` to `End_time`, not a
+rate (a propofol infusion of about 80 minutes has a median dose of about 500,000 mcg).
+
+### Artefacts: kept, and documented
+
+MOVER marks no value as invalid, no value of the release is a sentinel (no -999 and the like), and which values
+are artefacts depends on the task, so the spec keeps every value as recorded:
+
+- **Invasive pressures** (arterial, femoral, pulmonary artery, central venous, left atrial) have values at or
+    below 0 and values near 250 to 330 from zeroing and flushing the line: for example 35,199 negative and
+    11,178 zero `SBP_ART` values of 1,027,245. `ICPm` has values far above any intracranial pressure.
+- **Zeros that are no measurement**: 13,439 `HRe` values of 0 (a lost ECG signal), 94,868 `ETC02` values of 0
+    (no CO2 measured, before intubation or after extubation).
+- **Base excess is never negative** in the release (1,813 values), so a base deficit is likely written without
+    its sign.
+- **A few impossible values**: `TOF` above 4, `FIN20` and `ETN20` above 100 %, `Ca` above 70 mg/dL, all
+    rare.
+- **Times outside the operating room.** 96 % to 99.4 % of the events of each table fall between `OR_IN` and
+    `OR_OUT` (92 % of the a-line placements). Most of the others lie within an hour of it; fewer than 20
+    surgeries have events more than 24 hours outside it, some of them months away. They are kept; the
+    pre-stage logs the counts per table. 59 surgeries start before `OR_start` and 261 end after `OR_end`.
+- **Ages are not capped**: 62 surgeries have an age of 100 or more, 436 an age below 18 and 94 an age of 0,
+    so `MEDS_BIRTH` is as reliable as `Age`.
+
+### Fluids and blood products are recorded twice
+
+Crystalloids, colloids and blood products appear as an intake (`IO//INPUT//Plasmalyte`,
+`IO//INPUT//PRBC`, …) and as a medication (`MEDICATION//Plasmalyte//mL`,
+`MEDICATION//Packed red blood cells//units`, …), under different names and units (blood products are in
+units as medications and in mL as intake). Both are kept under their own codes, as recorded; count one of
+them, not both, when summing fluid volumes.
+
+### Limitations and the tasks it suits
+
+- **No outcomes**: no death, length of stay, ICU admission, complication, ASA class or diagnosis. Labels
+    must come from the intra-operative record itself.
+- **One surgery per subject**, with events spanning about 2.7 hours at the median: no history before the
+    surgery and no follow-up after it.
+- **Truncated ventilator data** (above), **inferred units** and **artefacts kept** (above).
+- **Dates are shifted** by the dataset's authors; the time of day is kept.
+
+It suits intra-operative tasks within one surgery: forecasting hypotension or hypoxaemia from the minute-level
+vitals, vasopressor or transfusion need, abnormal blood gases, the remaining duration of the surgery. It does
+not suit tasks that need outcomes or a patient's history, and it does not add patients to the EPIC dataset.
+
+### Tests
+
+[`tests/sis_synthetic.py`](tests/sis_synthetic.py) writes a tiny, fully synthetic release with the SIS
+tables' names, headers and quirks. [`tests/e2e_sis_synthetic_test.py`](tests/e2e_sis_synthetic_test.py) runs
+`meds-extract-run spec=MOVER_SIS` over it; [`tests/test_sis_pre_MEDS.py`](tests/test_sis_pre_MEDS.py) checks
+the pre-stage, its id repair and each check that stops a run;
+[`tests/test_sis_config.py`](tests/test_sis_config.py) checks that the spec parses exactly the times and
+numbers the pre-stage validates, that every column of a wide table has its block, and that the free-text
+procedure never enters a code; [`tests/test_sis_unit_component.py`](tests/test_sis_unit_component.py) runs
+suMEDS's unit contract on the medication codes.
 
 ## Testing
 
