@@ -43,9 +43,9 @@ When you run this, the program will:
     on, and stops the run with an error if one does not hold (see
     [How this ETL is defined](#how-this-etl-is-defined)). Then it writes four small side tables the spec
     joins into `$MEDS_OUTPUT_DIR/mover_side_tables`: `subjects` (an integer `subject_id` for every patient of
-    `patient_information`, under each spelling of its `MRN`, with the inputs of `MEDS_BIRTH`; see
-    [Data notes](#data-notes) on the spellings), `surgeries` (the repaired `LOG_ID` and the hospital stay of
-    every surgery), `lab_names` and `medication_names` (one name per
+    `patient_information`, under each spelling of its `MRN`, with the inputs of `MEDS_BIRTH` and the patient's
+    last hospital discharge; see [Data notes](#data-notes) on the spellings), `surgeries` (the repaired
+    `LOG_ID` and the hospital stay of every surgery), `lab_names` and `medication_names` (one name per
     lab code and per medication id). The raw folder is never modified.
 2. Build the MEDS cohort from the seven tables the spec reads and write it to `$MEDS_OUTPUT_DIR` (`data/`
     and `metadata/`). All transformations and joins are declared in
@@ -58,6 +58,11 @@ When you run this, the program will:
     [Enriching code metadata with suMEDS](#enriching-code-metadata-with-sumeds)).
 
 For the plain ETL without the suMEDS enrichment, add `skip_stages=[sumeds_enrich]`.
+
+To also convert the billing codes and the diagnosis history (`patient_coding` and `patient_history`), placed
+at each patient's last hospital discharge, run the opt-in spec `spec=MOVER_with_billing` instead of
+`spec=MOVER`, with the same options; read
+[Billing codes and diagnosis history (opt-in)](#billing-codes-and-diagnosis-history-opt-in) first.
 
 To parallelize the stages, pass a runner file:
 
@@ -104,7 +109,9 @@ tar -xzf EPIC_EMR.tar.gz # writes EPIC_EMR/EMR/
 `EPIC_EMR/EMR` holds nine CSV tables. The ETL reads seven: `patient_information`, `patient_labs`,
 `patient_medications`, `patient_lda`, `patient_procedure events` (the file name has a space),
 `patient_visit` and `patient_post_op_complications`. It does not read `patient_history` and
-`patient_coding` (see [Modelling choices and caveats](#modelling-choices-and-caveats)). The tenth table of
+`patient_coding` (see [Modelling choices and caveats](#modelling-choices-and-caveats)); the opt-in spec
+`MOVER_with_billing` reads them too (see
+[Billing codes and diagnosis history (opt-in)](#billing-codes-and-diagnosis-history-opt-in)). The tenth table of
 the EPIC dataset, patient measurements (vitals, intake and output, pain levels and more), is not in this
 archive and is not read.
 
@@ -129,7 +136,9 @@ The ETL is one MESSY (MEDS-Extract Specification Syntax YAML) file,
     described.
 
 `pyproject.toml` registers the spec with MEDS-Extract's `MEDS_extract.pipelines` entry-point group under the
-name `MOVER`, which is what makes `spec=MOVER` work; the suMEDS rules,
+name `MOVER`, which is what makes `spec=MOVER` work (and the opt-in spec,
+[`event_configs_with_billing.yaml`](src/MOVER_MEDS/event_configs_with_billing.yaml), under the name
+`MOVER_with_billing`); the suMEDS rules,
 [`src/MOVER_MEDS/sumeds_rules.yaml`](src/MOVER_MEDS/sumeds_rules.yaml), under the same name in suMEDS's
 `sumeds.rules` group; and the pre-stage as the MEDS-Transforms stage `mover_side_tables`.
 
@@ -321,6 +330,84 @@ and those with parent codes from 35,480 to 38,928, of 91,947 (`sumeds_enrichment
 `metadata/dataset.json`). The same rules work with `suMEDS … --rules MOVER` to build a privacy-masked code
 catalog of the output.
 
+## Billing codes and diagnosis history (opt-in)
+
+Two tables of the release have no time and name no stay or surgery: `patient_coding`, the billing codes of
+the patient's hospital encounters, and `patient_history`, the diagnoses in the patient's record. A code in
+them describes the patient's whole record and can describe something that happened after any given surgery
+(ICD-10-CM `D62`, acute posthemorrhagic anemia; ICD-10-PCS `5A1955Z`, ventilation for more than 96 hours).
+The default spec, `MOVER`, leaves them out. The opt-in spec `MOVER_with_billing` adds them:
+
+```bash
+meds-extract-run spec=MOVER_with_billing do_download=false input_dir=/path/to/EPIC_EMR/EMR output_dir=$MEDS_OUTPUT_DIR
+```
+
+It takes the same options as `spec=MOVER`, reads the same release, builds every event and code of the
+default spec unchanged, adds the events below, and names the dataset `MOVER_with_billing` in
+`metadata/dataset.json`. Build it into its own output directory.
+
+> [!WARNING]
+> Every event of the two tables sits at the patient's **last hospital discharge**, never before it and never
+> without a time. A prediction made before that discharge does not see them; one made at or after it sees
+> all of them, including the codes of the stays it may be predicting. Use them to define phenotypes,
+> cohorts and labels, not as features at earlier times. A code is the patient's, not a stay's: of the
+> patients with several stays, nothing says which stay a code belongs to.
+
+| Table and block                            | Code                                                                                             | Time                         |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------------------------- |
+| `patient_coding` `billing_code`            | `BILLING//ICD10CM//{REF_BILL_CODE}`, `BILLING//ICD10PCS//…`, `BILLING//CPT_HCPCS//…` (see below) | the patient's last discharge |
+| `patient_history` `diagnosis_history_icd9` | `DIAGNOSIS_HISTORY//ICD//9CM//{diagnosis_code}` (rows with a code)                               | the patient's last discharge |
+| `patient_history` `diagnosis_history_name` | `DIAGNOSIS_HISTORY//NAME//{dx_name}` (rows without a code)                                       | the patient's last discharge |
+
+- **The last discharge.** The pre-stage writes it into the `subjects` side table as `record_end`: the
+    latest discharge of a stay the spec emits (both ends by the release date, the admission no later than the
+    discharge). It is missing when an admission or discharge time of the patient lies after it, a later stay
+    without a usable discharge, and then the patient's rows of the two tables are left out, as are the rows of
+    patients outside the cohort. The pre-stage logs both counts. These events have their own prefixes, so they
+    are never confused with the visit diagnoses (`DIAGNOSIS//…`), which sit at the discharge of their own
+    stay.
+- **Code sets.** `REF_BILL_CODE_SET_NAME` `ICD-10-CM` (final diagnoses and external causes of injury) gives
+    `ICD10CM`, and `ICD-10-PCS` `ICD10PCS`. The four CPT sources (inpatient, charge, coding and combined CPT
+    codes) name no code set; their codes are CPT-4 and HCPCS Level II codes and give `CPT_HCPCS`. Another
+    code set would keep its own name. The source (`SOURCE_KEY`, `SOURCE_NAME`) is not part of the code.
+- **Repeats.** 39 % of the rows of `patient_coding` repeat another row exactly, and a code can come from
+    several sources; MEDS-Extract merges identical events, so a patient has one event per code.
+- **Descriptions.** An ICD-10 code takes the most frequent `NAME` of its rows (the CMS description), never
+    `#NAME?`, a spreadsheet error the release writes for some names. A CPT or HCPCS code is described by its
+    number only: its `NAME` is a revenue centre, not the code's description, and CPT descriptions are licensed
+    (American Medical Association), so none is written. A history code takes the most frequent `dx_name` of
+    its rows. The ICD codes name their vocabulary code as a parent (`ICD10CM//…`, `ICD10PCS//…`, `ICD9CM//…`), as
+    the lab codes name their LOINC code; suMEDS's enrichment names them and adds their ancestors.
+- **History rows without a code.** A quarter of the rows of `patient_history` have no `diagnosis_code`.
+    Their names are mostly diagnoses without an ICD-9-CM code in EPIC (`COVID-19` among them), so they are
+    kept, as `DIAGNOSIS_HISTORY//NAME//{dx_name}`, as the visit diagnoses without a code are, rather than
+    dropped. They are long-tailed: on the full release 14,644 of the 24,959 names belong to one subject
+    each, and the 719 names of 20 or more subjects hold 43 % of these events. Filter rare codes before use.
+
+On the full release, `MOVER_with_billing` adds 1,498,909 events of 39,596 subjects, with 59,226 codes, and
+leaves every event, code and split of the default build as it is. Every added event sits at a time the
+subject already has an event at (the discharge), so the number of distinct (subject, time) pairs does not
+change:
+
+| Code family                      | Events  | Subjects | Codes  |
+| -------------------------------- | ------- | -------- | ------ |
+| `BILLING//ICD10CM//…`            | 545,150 | 37,364   | 14,656 |
+| `BILLING//ICD10PCS//…`           | 136,722 | 24,529   | 10,025 |
+| `BILLING//CPT_HCPCS//…`          | 443,373 | 21,726   | 3,672  |
+| `DIAGNOSIS_HISTORY//ICD//9CM//…` | 275,810 | 36,136   | 5,914  |
+| `DIAGNOSIS_HISTORY//NAME//…`     | 97,854  | 27,968   | 24,959 |
+
+The 2,033,948 rows of `patient_coding` give 1,125,245 events: 39 % of the rows are exact repeats, 140,590
+rows of 5,041 patients outside the cohort are left out, and so are 962 rows of the fewer than 20 subjects
+without a last discharge. Of the 970,741 rows of `patient_history`, 60,047 rows of 4,895 patients outside
+the cohort and 316 rows of subjects without a last discharge are left out. suMEDS names the vocabulary
+codes and adds their ancestors: all but 136 of the ICD-10-CM codes, all but 13 of the ICD-10-PCS codes
+and all but 79 of the history's ICD-9-CM codes get ancestors.
+
+The last discharge is the end of the hospital record, not always of the record: 7,155 subjects have a lab
+result, a medication administration, a line placement or a procedure event more than a day after it
+(outpatient care). Nothing in the two tables says whether a code describes such later care.
+
 ## Modelling choices and caveats
 
 - **Subjects are the patients of `patient_information`**, the table with one row per surgery that defines
@@ -413,7 +500,9 @@ catalog of the output.
     many values that is. On the full release they are the placeholder removal times of lines, drains and
     airways and a few planned ends of medication orders (see [Data notes](#data-notes)).
 - **Not extracted.** `patient_history` (`mrn`, `diagnosis_code`, `dx_name`: all diagnoses in the patient's
-    record, with no time and no surgery) and `patient_coding` (billing codes, with no time and no surgery).
+    record, with no time and no surgery) and `patient_coding` (billing codes, with no time and no surgery),
+    which only the opt-in spec `MOVER_with_billing` converts (see
+    [Billing codes and diagnosis history (opt-in)](#billing-codes-and-diagnosis-history-opt-in)).
     In the tables that are read: `PATIENT_CLASS_GROUP` (a coarser grouping of `PATIENT_CLASS_NM`, which is
     read), `DISCH_DISP_C` and `ASA_RATING` (the numeric class of `DISCH_DISP` and the name of
     `ASA_RATING_C`, both of which are read); the encounter types (`ENC_TYPE_C`, `ENC_TYPE_NM`);
@@ -496,6 +585,10 @@ values, a patient missing from `patient_information`; `tests/test_ids.py` adds i
 - [`tests/test_config.py`](tests/test_config.py) checks that the spec loads, that the pre-stage and its side
     tables are wired, that every event describes its codes, that no event time is a bare date column and that
     every time column is missing after the release date, the columns being those the pre-stage counts;
+- [`tests/test_with_billing.py`](tests/test_with_billing.py) checks that the opt-in spec is an up-to-date
+    copy of the default spec plus its own blocks, runs both specs over the same input, and checks that the
+    billing and history events sit at the last hospital discharge, never without a time, that CPT and HCPCS
+    codes get no description, and that every other event and code is the default build's;
 - [`tests/test_release_date.py`](tests/test_release_date.py) adds made-up rows with times after the release
     date, in every time column, to the synthetic input, and checks that they time no event, that the rest of
     their rows and every other event stay as they were, and that the pre-stage counts them;
