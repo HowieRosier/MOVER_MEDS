@@ -6,9 +6,14 @@
 # This one file is the ETL: `etl:` supplies the run settings and the stages around the canonical
 # MEDS-Extract stages, and every other top-level key except `_defaults` is a raw table whose rows
 # become MEDS events. It is registered with MEDS-Extract's generic runner under the name `MOVER`
-# (the `MEDS_extract.pipelines` entry point in pyproject.toml). The release is downloaded by hand
-# (data use agreement on the MOVER site; README, "Dataset access"), so `sources:` names no
-# download and the whole ETL is:
+# (the `MEDS_extract.pipelines` entry point in pyproject.toml). Access to the release needs a signed data
+# use agreement (README, "Dataset access"); with the download credentials MOVER then sends, the whole
+# ETL, download included, is:
+#
+#     export MOVER_AUTH=$(printf '%s:%s' "$MOVER_USER" "$MOVER_PASS" | base64 | tr -d '\n')
+#     meds-extract-run spec=MOVER output_dir=$MEDS_OUTPUT_DIR
+#
+# and over an archive unpacked by hand:
 #
 #     meds-extract-run spec=MOVER do_download=false input_dir=$RAW/EPIC_EMR/EMR output_dir=$MEDS_OUTPUT_DIR
 #
@@ -58,12 +63,28 @@
 #     210 of 640,223 rows) and the free-text columns of `patient_lda`.
 
 sources:
-  # MOVER has no release number, and its archives cannot be fetched by a program: they are requested
-  # through the form of https://mover.ics.uci.edu/download.html (data use agreement). So there is no
-  # `dataset` bucket: unpack EPIC_EMR.tar.gz and run with `do_download=false input_dir=<its EMR
-  # folder>`. This string stands for the release, the archive's date on the download server (README,
-  # "Dataset access", gives its MD5), and is stamped into metadata/dataset.json.
+  # MOVER has no release number. This string stands for the release, the archive's date on the download
+  # server (README, "Dataset access", gives its MD5), and is stamped into metadata/dataset.json.
   dataset_version: "EPIC_EMR-2024-01-20"
+  # The EPIC EMR archive, from MOVER's download server, which takes HTTP Basic credentials (sent by email
+  # once the data use agreement of https://mover.ics.uci.edu/download.html is signed). MEDS-Extract's
+  # `http` source takes a login only as a Python tuple, which YAML cannot write, so the credentials come
+  # as the Basic `Authorization` header: `MOVER_AUTH` holds `username:password` in base64. The SHA-256 is
+  # that of the tested archive (MOVER publishes its MD5, ad8756e62a8316a896580f6c6946ec2b): another
+  # release fails the check instead of being converted unnoticed. Only the archive's `EPIC_EMR/EMR`
+  # folder, the nine tables, is unpacked, and the archive is then deleted; a later run that finds the
+  # unpacked tables (the extraction marker records the SHA-256) downloads nothing.
+  # `MOVER_DOWNLOAD_URL` points the download at a mirror of the server (the tests use a local one).
+  dataset:
+    - type: http
+      headers:
+        Authorization: Basic ${oc.env:MOVER_AUTH}
+      urls:
+        - url: ${oc.env:MOVER_DOWNLOAD_URL,https://mover-download.ics.uci.edu}/EPIC_EMR.tar.gz
+          sha256: 1d86816cfc923da42041fcea94dbd364745849d6ea10663a08719aa9b344bf83
+          unarchive: tar.gz
+          archive_subdir: EPIC_EMR/EMR
+          cleanup_archive: true
 
 etl:
   # `meds-extract-run` defaults the dataset name to the registered entry-point name; this makes the

@@ -31,11 +31,31 @@ def _raw() -> dict:
 def test_registered_spec_loads():
     config = MessyConfig.load(SPEC)
     assert config.dataset_name == SPEC
-    # The release is downloaded by hand: `sources:` declares its version and no download bucket.
-    assert _raw()["sources"] == {"dataset_version": RAW_VERSION}
+    assert _raw()["sources"]["dataset_version"] == RAW_VERSION
     # The raw tables of the release the spec turns into events: the cohort table and exactly the ones
     # whose rows outside the cohort the pre-stage counts.
     assert set(config.table_prefixes) == set(MRN_COLUMNS)
+
+
+def test_the_download_source(monkeypatch):
+    """One source: the EPIC EMR archive from MOVER's server, its EMR folder unpacked, Basic credentials."""
+    from MEDS_extract.download import sources_from_spec
+    from omegaconf import OmegaConf
+
+    monkeypatch.delenv("MOVER_DOWNLOAD_URL", raising=False)
+    monkeypatch.setenv("MOVER_AUTH", "dXNlcjpwYXNz")
+    spec = OmegaConf.to_container(OmegaConf.create({"sources": _raw()["sources"]}), resolve=True)
+    (source,) = sources_from_spec(spec)
+    with source:
+        (archive,) = source.files
+        assert archive.source_path == "https://mover-download.ics.uci.edu/EPIC_EMR.tar.gz"
+        assert (archive.unarchive, archive.archive_subdir, archive.cleanup_archive) == (
+            "tar.gz",
+            "EPIC_EMR/EMR",
+            True,
+        )
+        assert archive.sha256 == "1d86816cfc923da42041fcea94dbd364745849d6ea10663a08719aa9b344bf83"
+        assert source._client.headers["Authorization"] == "Basic dXNlcjpwYXNz"
 
 
 def test_the_pre_stage_and_its_side_tables_are_wired():
