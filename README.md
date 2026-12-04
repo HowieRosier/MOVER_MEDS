@@ -43,8 +43,8 @@ When you run this, the program will:
     on, and stops the run with an error if one does not hold (see
     [How this ETL is defined](#how-this-etl-is-defined)). Then it writes four small side tables the spec
     joins into `$MEDS_OUTPUT_DIR/mover_side_tables`: `subjects` (an integer `subject_id` for every patient of
-    `patient_information`, under each spelling of its `MRN`, with the inputs of `MEDS_BIRTH` and the patient's
-    last hospital discharge; see [Data notes](#data-notes) on the spellings), `surgeries` (the repaired
+    `patient_information`, under each spelling of its `MRN`, with the inputs of `MEDS_BIRTH` and the end of
+    the patient's hospital record; see [Data notes](#data-notes) on the spellings), `surgeries` (the repaired
     `LOG_ID` and the hospital stay of every surgery), `lab_names` and `medication_names` (one name per
     lab code and per medication id). The raw folder is never modified.
 2. Build the MEDS cohort from the seven tables the spec reads and write it to `$MEDS_OUTPUT_DIR` (`data/`
@@ -60,7 +60,7 @@ When you run this, the program will:
 For the plain ETL without the suMEDS enrichment, add `skip_stages=[sumeds_enrich]`.
 
 To also convert the billing codes and the diagnosis history (`patient_coding` and `patient_history`), placed
-at each patient's last hospital discharge, run the opt-in spec `spec=MOVER_with_billing` instead of
+at the end of each patient's hospital record, run the opt-in spec `spec=MOVER_with_billing` instead of
 `spec=MOVER`, with the same options; read
 [Billing codes and diagnosis history (opt-in)](#billing-codes-and-diagnosis-history-opt-in) first.
 
@@ -347,23 +347,25 @@ default spec unchanged, adds the events below, and names the dataset `MOVER_with
 `metadata/dataset.json`. Build it into its own output directory.
 
 > [!WARNING]
-> Every event of the two tables sits at the patient's **last hospital discharge**, never before it and never
-> without a time. A prediction made before that discharge does not see them; one made at or after it sees
+> Every event of the two tables sits at the **end of the patient's hospital record** (the last discharge),
+> never before it and never without a time. A prediction made before then does not see them; one made at or after it sees
 > all of them, including the codes of the stays it may be predicting. Use them to define phenotypes,
 > cohorts and labels, not as features at earlier times. A code is the patient's, not a stay's: of the
 > patients with several stays, nothing says which stay a code belongs to.
 
-| Table and block                            | Code                                                                                             | Time                         |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------------------------- |
-| `patient_coding` `billing_code`            | `BILLING//ICD10CM//{REF_BILL_CODE}`, `BILLING//ICD10PCS//…`, `BILLING//CPT_HCPCS//…` (see below) | the patient's last discharge |
-| `patient_history` `diagnosis_history_icd9` | `DIAGNOSIS_HISTORY//ICD//9CM//{diagnosis_code}` (rows with a code)                               | the patient's last discharge |
-| `patient_history` `diagnosis_history_name` | `DIAGNOSIS_HISTORY//NAME//{dx_name}` (rows without a code)                                       | the patient's last discharge |
+| Table and block                            | Code                                                                                             | Time                                                    |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| `patient_coding` `billing_code`            | `BILLING//ICD10CM//{REF_BILL_CODE}`, `BILLING//ICD10PCS//…`, `BILLING//CPT_HCPCS//…` (see below) | the end of the patient's hospital record (`record_end`) |
+| `patient_history` `diagnosis_history_icd9` | `DIAGNOSIS_HISTORY//ICD//9CM//{diagnosis_code}` (rows with a code)                               | the end of the patient's hospital record (`record_end`) |
+| `patient_history` `diagnosis_history_name` | `DIAGNOSIS_HISTORY//NAME//{dx_name}` (rows without a code)                                       | the end of the patient's hospital record (`record_end`) |
 
-- **The last discharge.** The pre-stage writes it into the `subjects` side table as `record_end`: the
-    latest discharge of a stay the spec emits (both ends by the release date, the admission no later than the
-    discharge). It is missing when an admission or discharge time of the patient lies after it, a later stay
-    without a usable discharge, and then the patient's rows of the two tables are left out, as are the rows of
-    patients outside the cohort. The pre-stage logs both counts. These events have their own prefixes, so they
+- **The end of the hospital record.** The pre-stage writes it into the `subjects` side table as
+    `record_end`: the latest discharge of a stay the spec emits (both ends by the release date, the admission
+    no later than the discharge), or the last event of a surgery where that is later (a surgery without an
+    operating-room or anesthesia time sits at 23:59:59 of its date, which can follow a discharge that day).
+    It is missing when an admission or discharge time of the patient lies after the last discharge, a later
+    stay without a usable discharge, and then the patient's rows of the two tables are left out, as are the
+    rows of patients outside the cohort. The pre-stage logs both counts. These events have their own prefixes, so they
     are never confused with the visit diagnoses (`DIAGNOSIS//…`), which sit at the discharge of their own
     stay.
 - **Code sets.** `REF_BILL_CODE_SET_NAME` `ICD-10-CM` (final diagnoses and external causes of injury) gives
@@ -381,32 +383,34 @@ default spec unchanged, adds the events below, and names the dataset `MOVER_with
 - **History rows without a code.** A quarter of the rows of `patient_history` have no `diagnosis_code`.
     Their names are mostly diagnoses without an ICD-9-CM code in EPIC (`COVID-19` among them), so they are
     kept, as `DIAGNOSIS_HISTORY//NAME//{dx_name}`, as the visit diagnoses without a code are, rather than
-    dropped. They are long-tailed: on the full release 14,644 of the 24,959 names belong to one subject
+    dropped. They are long-tailed: on the full release 14,648 of the 24,965 names belong to one subject
     each, and the 719 names of 20 or more subjects hold 43 % of these events. Filter rare codes before use.
 
-On the full release, `MOVER_with_billing` adds 1,498,909 events of 39,596 subjects, with 59,226 codes, and
+On the full release, `MOVER_with_billing` adds 1,499,727 events of 39,617 subjects, with 59,233 codes, and
 leaves every event, code and split of the default build as it is. Every added event sits at a time the
-subject already has an event at (the discharge), so the number of distinct (subject, time) pairs does not
-change:
+subject already has an event at, so the number of distinct (subject, time) pairs does not change. For 1,021
+subjects the end of the record is a surgery's last event, after the last discharge on the same day; for the
+others it is the last discharge.
 
 | Code family                      | Events  | Subjects | Codes  |
 | -------------------------------- | ------- | -------- | ------ |
-| `BILLING//ICD10CM//…`            | 545,150 | 37,364   | 14,656 |
-| `BILLING//ICD10PCS//…`           | 136,722 | 24,529   | 10,025 |
-| `BILLING//CPT_HCPCS//…`          | 443,373 | 21,726   | 3,672  |
-| `DIAGNOSIS_HISTORY//ICD//9CM//…` | 275,810 | 36,136   | 5,914  |
-| `DIAGNOSIS_HISTORY//NAME//…`     | 97,854  | 27,968   | 24,959 |
+| `BILLING//ICD10CM//…`            | 545,392 | 37,382   | 14,656 |
+| `BILLING//ICD10PCS//…`           | 136,767 | 24,541   | 10,025 |
+| `BILLING//CPT_HCPCS//…`          | 443,710 | 21,739   | 3,673  |
+| `DIAGNOSIS_HISTORY//ICD//9CM//…` | 275,973 | 36,157   | 5,914  |
+| `DIAGNOSIS_HISTORY//NAME//…`     | 97,885  | 27,985   | 24,965 |
 
-The 2,033,948 rows of `patient_coding` give 1,125,245 events: 39 % of the rows are exact repeats, 140,590
-rows of 5,041 patients outside the cohort are left out, and so are 962 rows of the fewer than 20 subjects
-without a last discharge. Of the 970,741 rows of `patient_history`, 60,047 rows of 4,895 patients outside
-the cohort and 316 rows of subjects without a last discharge are left out. suMEDS names the vocabulary
-codes and adds their ancestors: all but 136 of the ICD-10-CM codes, all but 13 of the ICD-10-PCS codes
-and all but 79 of the history's ICD-9-CM codes get ancestors.
+The 2,033,948 rows of `patient_coding` give 1,125,869 events: 39 % of the rows are exact repeats, 139,626
+rows of 5,021 patients outside the cohort are left out, and so are 962 rows of the fewer than 20 subjects
+without an end of record; 346 rows are kept by repairing an MRN a spreadsheet wrote in scientific notation
+(see [Data notes](#data-notes)). Of the 970,741 rows of `patient_history`, 59,693 rows of 4,872 patients
+outside the cohort and 316 rows of subjects without an end of record are left out. suMEDS names the
+vocabulary codes and adds their ancestors: all but 136 of the ICD-10-CM codes, all but 13 of the ICD-10-PCS
+codes and all but 79 of the history's ICD-9-CM codes get ancestors.
 
-The last discharge is the end of the hospital record, not always of the record: 7,155 subjects have a lab
-result, a medication administration, a line placement or a procedure event more than a day after it
-(outpatient care). Nothing in the two tables says whether a code describes such later care.
+The end of the hospital record is not always the end of the record: 7,155 subjects have a lab result, a
+medication administration, a line placement or a procedure event more than a day after it (outpatient
+care). Nothing in the two tables says whether a code describes such later care.
 
 ## Modelling choices and caveats
 
@@ -587,7 +591,7 @@ values, a patient missing from `patient_information`; `tests/test_ids.py` adds i
     every time column is missing after the release date, the columns being those the pre-stage counts;
 - [`tests/test_with_billing.py`](tests/test_with_billing.py) checks that the opt-in spec is an up-to-date
     copy of the default spec plus its own blocks, runs both specs over the same input, and checks that the
-    billing and history events sit at the last hospital discharge, never without a time, that CPT and HCPCS
+    billing and history events sit at the end of the hospital record, never without a time, that CPT and HCPCS
     codes get no description, and that every other event and code is the default build's;
 - [`tests/test_release_date.py`](tests/test_release_date.py) adds made-up rows with times after the release
     date, in every time column, to the synthetic input, and checks that they time no event, that the rest of

@@ -37,9 +37,9 @@ HEADER = """\
 # (README, "Billing codes and diagnosis history (opt-in)").
 #
 # Neither table has a time or names a stay: a code describes the patient's whole record. Its events sit at
-# the patient's last hospital discharge (`record_end` of the `subjects` side table), never as static
-# events, so a prediction made before that discharge never sees them. They are meant for phenotypes and
-# labels, not for features at earlier times.
+# the end of the patient's hospital record, the last discharge (`record_end` of the `subjects` side table),
+# never as static events, so a prediction made before then never sees them. They are meant for phenotypes
+# and labels, not for features at earlier times.
 #
 """
 
