@@ -38,7 +38,7 @@ not hold:
 - The two tables without a time find the stay of their surgery in `surgeries`, which takes the smallest
   admission and discharge time of the surgery's rows as text. That is the surgery's stay only as long as
   every surgery names one stay (`check_surgeries`).
-- An id in scientific notation stands for one intact id (`MOVER_MEDS.ids.resolve_ids`).
+- A patient id in scientific notation stands for one patient (`MOVER_MEDS.ids.resolve_ids`).
 - The config compares two columns with fixed values as they are recorded (`COMPARED_AS_RECORDED`), so
   their values must not carry blanks around them (`count_padded_values`).
 
@@ -633,11 +633,11 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path) -> list[Path]:
 
     Raises:
         FileNotFoundError: If a raw table the config reads is not present in `raw_input_dir`.
-        ValueError: If the release breaks a fact the config relies on: an id in scientific notation stands
-            for more than one id (`MOVER_MEDS.ids.resolve_ids`), more than `MAX_INCONSISTENT_STAYS` of the
-            hospital stays are inconsistent (`check_stays`), a surgery names more than one stay
-            (`check_surgeries`), or a column the config compares as recorded has blanks around its values
-            (`count_padded_values`).
+        ValueError: If the release breaks a fact the config relies on: a patient id in scientific notation
+            stands for more than one patient (`MOVER_MEDS.ids.resolve_ids`), more than
+            `MAX_INCONSISTENT_STAYS` of the hospital stays are inconsistent (`check_stays`), a surgery names
+            more than one stay (`check_surgeries`), or a column the config compares as recorded has blanks
+            around its values (`count_padded_values`).
     """
     raw_input_dir, output_dir = Path(raw_input_dir), Path(output_dir)
     stays = _scan(raw_input_dir, STAY_TABLE)
