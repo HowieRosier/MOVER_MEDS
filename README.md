@@ -24,31 +24,50 @@ and [suMEDS](https://github.com/rvandewater/suMEDS) enriches its code metadata.
 
 ## Usage
 
-MOVER cannot be downloaded by a program: request the release and unpack its EPIC EMR archive first (see
-[Dataset access](#dataset-access)). Then:
+MOVER's download server needs the credentials MOVER sends once its data use agreement is signed (see
+[Dataset access](#dataset-access)). With them, one command downloads the release and converts it:
 
 ```bash
 pip install MOVER-MEDS
+read -rp 'MOVER username: ' MOVER_USER
+read -rsp 'MOVER password: ' MOVER_PASS
+echo
+export MOVER_AUTH=$(printf '%s:%s' "$MOVER_USER" "$MOVER_PASS" | base64 | tr -d '\n')
+unset MOVER_PASS
+meds-extract-run spec=MOVER output_dir=$MEDS_OUTPUT_DIR
+```
+
+`MOVER_AUTH` holds `username:password` in base64, the value of HTTP Basic authentication: MEDS-Extract's
+`http` download source takes a login only as a Python tuple, which a spec cannot write, so the spec sends
+the `Authorization` header itself. The credentials are not written to the output or its logs.
+
+If you already have the archive (or downloaded it with your own tools), unpack it and point the ETL at
+its `EPIC_EMR/EMR` folder instead; no credentials are needed then:
+
+```bash
+tar -xzf EPIC_EMR.tar.gz # writes EPIC_EMR/EMR/
 meds-extract-run spec=MOVER do_download=false input_dir=/path/to/EPIC_EMR/EMR output_dir=$MEDS_OUTPUT_DIR
 ```
 
-`input_dir` is the `EPIC_EMR/EMR` folder of the unpacked archive. The spec declares no download source, so
-`do_download=false` is required: without it the run stops at the download stage ("key='dataset' does not
-name a sources bucket").
-
 When you run this, the program will:
 
-1. Run the spec's pre-stage, `mover_side_tables` (this package's
+1. Unless `do_download=false`: download `EPIC_EMR.tar.gz` (about 1.1 GB) from
+    `https://mover-download.ics.uci.edu/` into `$MEDS_OUTPUT_DIR/.meds_extract_run/raw_input` (or
+    `download_dest_dir=`), unpack its `EPIC_EMR/EMR` folder there and delete the archive. The spec pins no
+    checksum for it (MOVER publishes MD5s, and MEDS-Extract verifies SHA-256 only), so a run that downloads
+    always downloads again; reuse a download with `do_download=false input_dir=<that folder>`.
+    `MOVER_DOWNLOAD_URL` replaces the server's address, for a mirror.
+2. Run the spec's pre-stage, `mover_side_tables` (this package's
     [`pre_MEDS.py`](src/MOVER_MEDS/pre_MEDS.py)). It checks the facts about the release that the spec relies
     on, and stops the run with an error if one does not hold (see
     [How this ETL is defined](#how-this-etl-is-defined)). Then it writes three small side tables the spec
     joins into `$MEDS_OUTPUT_DIR/mover_side_tables`: `subjects` (an integer `subject_id` for every patient of
     `patient_information`, with the inputs of `MEDS_BIRTH`), `lab_names` and `medication_names` (one name per
     lab code and per medication id). The raw folder is never modified.
-2. Build the MEDS cohort from the seven tables the spec reads and write it to `$MEDS_OUTPUT_DIR` (`data/`
+3. Build the MEDS cohort from the seven tables the spec reads and write it to `$MEDS_OUTPUT_DIR` (`data/`
     and `metadata/`). All transformations and joins are declared in
     [`src/MOVER_MEDS/event_configs.yaml`](src/MOVER_MEDS/event_configs.yaml).
-3. Link unit siblings (suMEDS's `sumeds_link_unit_siblings` stage), write every `unit` in UCUM
+4. Link unit siblings (suMEDS's `sumeds_link_unit_siblings` stage), write every `unit` in UCUM
     (`sumeds_normalize_units`), then enrich `metadata/codes.parquet` in place with suMEDS (installed with
     this package), as the spec's last stage, `sumeds_enrich`: official titles and parents for the ICD-9-CM
     diagnoses, and names for the LOINC codes of the labs. If it cannot (no internet, say), the ETL still
@@ -118,7 +137,8 @@ The ETL is one MESSY (MEDS-Extract Specification Syntax YAML) file,
 [`src/MOVER_MEDS/event_configs.yaml`](src/MOVER_MEDS/event_configs.yaml), and one small pre-stage,
 [`src/MOVER_MEDS/pre_MEDS.py`](src/MOVER_MEDS/pre_MEDS.py). The spec declares:
 
-- **`sources:`**: the release's name (`dataset_version`), and no download.
+- **`sources:`**: the release's name (`dataset_version`), and the `dataset` download source: the EPIC EMR
+    archive on MOVER's server, with HTTP Basic credentials from `MOVER_AUTH`.
 - **`etl:`**: the dataset name and sharding (1,000 subjects per shard), what `metadata/dataset.json` says
     about the dataset, the pre-stage, and the suMEDS stages that run after the ETL.
 - **`_defaults:`**: every table takes its `subject_id` from the `subjects` side table, joined on the
