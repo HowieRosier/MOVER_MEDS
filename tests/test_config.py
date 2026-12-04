@@ -12,7 +12,15 @@ import yaml
 from conftest import RAW_VERSION
 from MEDS_extract.config import MessyConfig
 
-from MOVER_MEDS.pre_MEDS import COMPARED_AS_RECORDED, NAME_TABLES, OTHER_TABLES, STAGE_NAME, STAY_TABLE
+from MOVER_MEDS.pre_MEDS import (
+    COMPARED_AS_RECORDED,
+    NAME_TABLES,
+    OTHER_TABLES,
+    STAGE_NAME,
+    STAY_TABLE,
+    SURGERY_TABLE,
+    SURGERY_TABLES,
+)
 
 #: Raw table -> its patient column, as the pre-stage reads them.
 MRN_COLUMNS = {STAY_TABLE: "MRN", **OTHER_TABLES}
@@ -47,8 +55,8 @@ def test_the_pre_stage_and_its_side_tables_are_wired():
         if table not in NOT_TABLES
         for target in blocks.get("_table", {}).get("joins", {})
     }
-    # Every side table the pre-stage writes is joined, and nothing else but a raw table is.
-    assert joined == {"subjects", *NAME_TABLES, "patient_information"}
+    # Every side table the pre-stage writes is joined, and nothing else is.
+    assert joined == {"subjects", SURGERY_TABLE, *NAME_TABLES}
     # Every table joins `subjects` on the patient column the pre-stage reads for it.
     for table, column in MRN_COLUMNS.items():
         join = raw[table]["_table"]["joins"]["subjects"]
@@ -56,6 +64,23 @@ def test_the_pre_stage_and_its_side_tables_are_wired():
             column,
             "MRN",
         )
+    # The tables that join `surgeries` do so on the ids as they spell them, which is how the pre-stage keys
+    # it, and take the surgery's LOG_ID from it, repaired, wherever they emit an `operation_id`.
+    for table, column in SURGERY_TABLES.items():
+        join = raw[table]["_table"]["joins"][SURGERY_TABLE]
+        assert (join.get("left_on", join.get("key")), join.get("right_on", join.get("key"))) == (
+            ["LOG_ID", column],
+            ["LOG_ID", "MRN"],
+        )
+        ids = {block.get("operation_id") for name, block in raw[table].items() if not name.startswith("_")}
+        assert ids <= {"$repaired_LOG_ID", None}
+    assert not [
+        table
+        for table, blocks in raw.items()
+        if table not in NOT_TABLES and table not in SURGERY_TABLES
+        for name, block in blocks.items()
+        if not name.startswith("_") and block.get("operation_id")
+    ]
 
 
 def _strings(node) -> list[str]:

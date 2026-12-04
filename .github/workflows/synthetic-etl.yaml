@@ -50,11 +50,11 @@ jobs:
         # extraction runs the packaged spec, suMEDS stages included, with the locked MEDS-Extract.
         # Without network access to the ontology packs the enrichment soft-fails, which is recorded too.
         #
-        # `skip_stages=[mover_side_tables]`: the pre-stage builds the `subjects`, `lab_names` and
-        # `medication_names` side tables from the release's CSV files, including columns the spec never
+        # `skip_stages=[mover_side_tables]`: the pre-stage builds the `subjects`, `surgeries`, `lab_names`
+        # and `medication_names` side tables from the release's CSV files, including columns the spec never
         # reads (`BIRTH_DATE`, `Lab Name`, `MEDICATION_NM`). MESSY-synth writes parquet tables with only
         # the columns the spec reads, so the pre-stage cannot run on them (it stops: no
-        # patient_information.csv). MESSY-synth writes the three side tables itself, from the spec's
+        # patient_information.csv). MESSY-synth writes the four side tables itself, from the spec's
         # joins, and the spec reads them from `input_dir`. pre_MEDS.py is covered by its doctests and
         # tests/test_pre_MEDS.py, and the whole ETL, pre-stage included, by tests/e2e_synthetic_test.py.
         run: |

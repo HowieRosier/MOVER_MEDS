@@ -41,10 +41,12 @@ When you run this, the program will:
 1. Run the spec's pre-stage, `mover_side_tables` (this package's
     [`pre_MEDS.py`](src/MOVER_MEDS/pre_MEDS.py)). It checks the facts about the release that the spec relies
     on, and stops the run with an error if one does not hold (see
-    [How this ETL is defined](#how-this-etl-is-defined)). Then it writes three small side tables the spec
+    [How this ETL is defined](#how-this-etl-is-defined)). Then it writes four small side tables the spec
     joins into `$MEDS_OUTPUT_DIR/mover_side_tables`: `subjects` (an integer `subject_id` for every patient of
-    `patient_information`, with the inputs of `MEDS_BIRTH`), `lab_names` and `medication_names` (one name per
-    lab code and per medication id). The raw folder is never modified.
+    `patient_information`, with the inputs of `MEDS_BIRTH`), `surgeries` (the `LOG_ID` and hospital stay of
+    every surgery), `lab_names` and `medication_names` (one name per lab code and per medication id). Both
+    `subjects` and `surgeries` are keyed on the ids as each table writes them and repair the ids a spreadsheet
+    rewrote in scientific notation (see [Data notes](#data-notes)). The raw folder is never modified.
 2. Build the MEDS cohort from the seven tables the spec reads and write it to `$MEDS_OUTPUT_DIR` (`data/`
     and `metadata/`). All transformations and joins are declared in
     [`src/MOVER_MEDS/event_configs.yaml`](src/MOVER_MEDS/event_configs.yaml).
@@ -131,17 +133,20 @@ name `MOVER`, which is what makes `spec=MOVER` work; the suMEDS rules,
 [`src/MOVER_MEDS/sumeds_rules.yaml`](src/MOVER_MEDS/sumeds_rules.yaml), under the same name in suMEDS's
 `sumeds.rules` group; and the pre-stage as the MEDS-Transforms stage `mover_side_tables`.
 
-The pre-stage exists because MESSY cannot reduce a table over its own rows. Three things need such a
-reduction: the integer `subject_id` of a patient (MOVER's patient id, `MRN`, is a string), the inputs of
-`MEDS_BIRTH` (the patient's first admission and the age recorded on it), and one name per lab code and
-medication id (the release writes the name on every row, with several spellings for some codes). Before it
-writes anything, the stage also checks three facts the spec relies on, and stops the run if one does not
-hold: the rows of a hospital stay agree on its discharge, no stay ends before it starts and a patient's
-stays do not overlap (at most 0.1 % of the stays may break one of these); every surgery names one stay;
-and the two columns the spec compares with fixed texts, `DISCH_DISP` and `Element_abbr`, have no blanks
-around their values. Its log lines count the stays, the surgeries, per table the rows of patients outside
-the cohort, and per time column the values after the release date, which the spec treats as missing (see
-[Modelling choices and caveats](#modelling-choices-and-caveats)).
+The pre-stage exists because MESSY cannot reduce a table over its own rows. Four things need such a
+reduction: the repair of the ids a spreadsheet rewrote in scientific notation (a spelling is matched against
+the intact ids of every table; [`ids.py`](src/MOVER_MEDS/ids.py), see [Data notes](#data-notes)), the integer
+`subject_id` of a patient (MOVER's patient id, `MRN`, is a string), the inputs of `MEDS_BIRTH` (the
+patient's first admission and the age recorded on it), and one name per lab code and medication id (the
+release writes the name on every row, with several spellings for some codes). Before it writes anything,
+the stage also checks four facts the spec relies on, and stops the run if one does not hold: a patient id in
+scientific notation stands for one patient; the rows of a hospital stay agree on its discharge, no stay ends
+before it starts and a patient's stays do not overlap (at most 0.1 % of the stays may break one of these);
+every surgery names one stay; and the two columns the spec compares with fixed texts, `DISCH_DISP` and
+`Element_abbr`, have no blanks around their values. Its log lines count the ids in scientific notation and
+how they were repaired, the stays, the surgeries, per table the rows kept by repairing their patient id and
+the rows of patients outside the cohort, and per time column the values after the release date, which the
+spec treats as missing (see [Modelling choices and caveats](#modelling-choices-and-caveats)).
 
 After the canonical stages, the spec runs suMEDS's post-stages, in this order:
 
@@ -195,22 +200,24 @@ event.
 The stay's events (admission, discharge, death, ICU flag) are emitted from every surgery row of the stay, and
 MEDS-Extract merges identical events, so a stay with three surgeries has one admission. The two untimed
 tables find the stay of a row's surgery through `LOG_ID` and the patient; a row whose surgery has no such
-stay gets no time and no event. On the full release the build has 26,341,948 events of 39,685 subjects. The
-largest families are `LAB` (10,417,480 events), `MEDICATION_ADMINISTRATION` (9,632,170) and `MEDICATION`
-(2,137,116 order starts and 2,179,007 order ends).
+stay gets no time and no event. On the full release the build has 26,351,592 events of 39,683 subjects. The
+largest families are `LAB` (10,421,598 events), `MEDICATION_ADMINISTRATION` (9,635,444) and `MEDICATION`
+(2,138,130 order starts and 2,180,055 order ends).
 
 ### Identifiers
 
 - **`subject_id`** is the patient's rank (from 1) in the sorted list of the distinct `MRN`s of
-    `patient_information`. MOVER's `MRN`s are already hashed by the dataset's authors; the map from `MRN` to
-    `subject_id` is the pre-stage's `subjects` table, which a successful run deletes (see [Usage](#usage)).
-- **`operation_id`** is the surgery, MOVER's `LOG_ID`, as text. It is on the events of the surgery itself
-    (`OR_IN`, `OR_OUT`, `PRIMARY_PROCEDURE`, `ASA`, `ANESTHESIA_TYPE`, `ANESTHESIA//START`, `ANESTHESIA//END`,
-    `HEIGHT`, `WEIGHT`) and on its complication records: 571,535 events on the full release. It links an
-    event back to the raw tables. The release repeats the rows of labs, medications, lines, drains and
-    airways, and procedure events under the surgeries (`LOG_ID`s) of a stay (29,079,344 lab rows give
-    10,417,480 lab events); these events carry no `operation_id`, so that MEDS-Extract merges the repeats.
-    The visit diagnoses carry none either.
+    `patient_information`, with the `MRN`s a spreadsheet rewrote in scientific notation repaired (see
+    [Data notes](#data-notes)). MOVER's `MRN`s are already hashed by the dataset's authors; the map from `MRN`,
+    as each table writes it, to `subject_id` is the pre-stage's `subjects` table (with the repaired `MRN` in
+    `repaired_MRN`), which a successful run deletes (see [Usage](#usage)).
+- **`operation_id`** is the surgery, MOVER's `LOG_ID`, as text, repaired where a spreadsheet rewrote it in
+    scientific notation. It is on the events of the surgery itself (`OR_IN`, `OR_OUT`, `PRIMARY_PROCEDURE`,
+    `ASA`, `ANESTHESIA_TYPE`, `ANESTHESIA//START`, `ANESTHESIA//END`, `HEIGHT`, `WEIGHT`) and on its
+    complication records: 571,576 events on the full release. It links an event back to the raw tables. The
+    release repeats the rows of labs, medications, lines, drains and airways, and procedure events under the
+    surgeries (`LOG_ID`s) of a stay (29,079,344 lab rows give 10,421,598 lab events); these events carry no
+    `operation_id`, so that MEDS-Extract merges the repeats. The visit diagnoses carry none either.
 - **No `hadm_id`.** `hadm_id` is the name the MIMIC-IV ETL and the other MEDS ETLs give the hospital
     encounter's own identifier ([alignEHR#55](https://github.com/rvandewater/alignEHR/issues/55)). MOVER has
     none: `LOG_ID` identifies one surgery (MOVER's documentation calls it "a single patient encounter"), and a
@@ -222,7 +229,7 @@ largest families are `LAB` (10,417,480 events), `MEDICATION_ADMINISTRATION` (9,6
 
 ## Code metadata
 
-`metadata/codes.parquet` describes every code. On the full release it has 75,554 codes, 52,706 of which occur
+`metadata/codes.parquet` describes every code. On the full release it has 75,573 codes, 52,722 of which occur
 in the data.
 
 - **`description`**: every event block but the ICD-9-CM diagnoses has a `_self` template that restates the
@@ -300,7 +307,7 @@ appended after them. For MOVER it adds:
     digits, `V` and two digits, or `E` and three digits, then an optional dotted extension) is looked up in
     suMEDS's versioned ICD-9-CM data. A code it finds gets its official title as `description`, and the
     code and its ancestors as `ICD9CM//…` parents, named in `parent_names`. On the full release every
-    ICD-9-CM diagnosis code but fewer than 20, of 3,448, gets a title.
+    ICD-9-CM diagnosis code but fewer than 20, of 3,449, gets a title.
 - **Same-dataset parents** (`mover-diagnosis-parents-in-dataset`): a diagnosis code also gets the nearest
     ICD-9-CM ancestor that is itself a diagnosis code of the build, for example `DIAGNOSIS//ICD//9CM//428`
     for `DIAGNOSIS//ICD//9CM//428.0`.
@@ -308,30 +315,30 @@ appended after them. For MOVER it adds:
     which names them in `parent_names`.
 
 Medications (EPIC medication ids), procedures and events (names) have no vocabulary code in MOVER and are
-not enriched. On the full release, the enrichment raised the codes with a description from 72,106 to 75,553
-and those with parent codes from 27,620 to 31,067, of 75,554 (`sumeds_enrichment.coverage` in
+not enriched. On the full release, the enrichment raised the codes with a description from 72,124 to 75,572
+and those with parent codes from 27,624 to 31,072, of 75,573 (`sumeds_enrichment.coverage` in
 `metadata/dataset.json`). The same rules work with `suMEDS … --rules MOVER` to build a privacy-masked code
 catalog of the output.
 
 ## Modelling choices and caveats
 
 - **Subjects are the patients of `patient_information`**, the table with one row per surgery that defines
-    the cohort: 39,685 subjects on the full release, the EPIC patient count of the dataset paper. Every
-    subject has events, a sex and a birth, and is in one of the splits, which MEDS-Extract draws at random
-    (31,748 train, 3,968 tuning, 3,969 held-out subjects). The seven tables name 44,158 distinct patients;
-    the rows of the 4,473 who are not in `patient_information` have no demographics and no hospital stay,
-    and are left out: 9,776 rows of 23 patients in `patient_labs`, 6,809 rows of 24 patients in
-    `patient_medications`, fewer than 20 rows (of fewer than 20 patients) in `patient_lda`, 44 rows (of
-    fewer than 20 patients) in `patient_post_op_complications`, none in `patient_procedure events`, and
-    15,862 rows of 4,461 patients in `patient_visit`. The pre-stage logs these counts on every run.
+    the cohort: 39,683 subjects on the full release. The table writes 39,685 distinct `MRN`s, the EPIC
+    patient count of the dataset paper, but 2 patients under two spellings each, one of them in scientific
+    notation (see [Data notes](#data-notes)). Every subject has events, a sex and a birth, and is in one of
+    the splits, which MEDS-Extract draws at random (31,746 train, 3,968 tuning, 3,969 held-out subjects). The
+    seven tables name 44,121 distinct patients (with the ids in scientific notation repaired); the rows of the
+    4,438 who are not in `patient_information` have no demographics and no hospital stay, and are left out:
+    15,787 rows of `patient_visit`, and none of the other tables. The pre-stage logs these counts on every
+    run.
 - **Hospital stays.** MOVER has no stay identifier; a stay is a patient and an admission time
-    (`HOSP_ADMSN_TIME`): 52,389 stays on the full release. `patient_information` repeats the stay on every
+    (`HOSP_ADMSN_TIME`): 52,388 stays on the full release. `patient_information` repeats the stay on every
     surgery row. Fewer than 20 stays have rows that disagree on the discharge (time, disposition or length
     of stay), none ends before it starts and none overlaps an earlier stay of its patient. A stay whose rows
     disagree gets one discharge event per version; a stay without a discharge time gets no stay events (a
-    stay needs both ends, so that it is never left open). The build has 52,387 `HOSPITAL_ADMISSION` and
-    52,389 `HOSPITAL_DISCHARGE//…` events.
-- **Surgeries.** A surgery is a `LOG_ID` of a patient: 64,358 surgeries in the 65,728 rows of
+    stay needs both ends, so that it is never left open). The build has 52,386 `HOSPITAL_ADMISSION` and
+    52,388 `HOSPITAL_DISCHARGE//…` events.
+- **Surgeries.** A surgery is a `LOG_ID` of a patient: 64,357 surgeries in the 65,728 rows of
     `patient_information` (a surgery can have several rows). They carry 64,354 distinct `LOG_ID`s, the dataset
     paper's surgery count: fewer than 20 `LOG_ID`s appear with more than one patient, and each of those rows
     gives its own events. No surgery names more than one stay.
@@ -356,17 +363,17 @@ catalog of the output.
     stand for, so that nothing is placed before something it may have followed (OMOP-MEDS's rule for an
     event without a datetime). `ORDERING_DATE`, `START_DATE` and `END_DATE` of `patient_medications` are
     dates: every value is at 00:00:00. A line, drain or airway placed or removed at exactly 00:00 is taken
-    to be a date too, and its event carries the `text_value` `MOVED_TO_END_OF_DAY`: 25,174 of 228,670
-    placements and 7,423 of 220,142 removals on the full release. A placement of that kind sits at the
+    to be a date too, and its event carries the `text_value` `MOVED_TO_END_OF_DAY`: 25,174 of 228,680
+    placements and 7,423 of 220,151 removals on the full release. A placement of that kind sits at the
     removal instead, when the removal has a time later that day. A true 00:00 is moved as well; it cannot be
     told apart. On the full release no code family of 1,000 events or more has more than 5 % of its events
     at 00:00:00 (`MEDICATION_ADMINISTRATION` has the largest share, 0.93 %).
 - **Records without a time are placed at the discharge of their stay**: the visit diagnoses, the
     postoperative complication records and the ICU flag describe a whole stay or surgery. They are known at
     the stay's end, not at the surgery. Rows whose surgery finds no stay with a discharge time are dropped:
-    6,383 of 203,395 `patient_visit` rows and 18,664 of 203,901 complication rows (after the rows of
+    6,207 of 203,470 `patient_visit` rows and 18,558 of 203,945 complication rows (after the rows of
     patients outside the cohort). The ICU flag is recorded per surgery; on the full release the surgeries of
-    a stay agree on it (52,387 `ICU_ADMISSION_FLAG//…` events, one per stay with an admission).
+    a stay agree on it (52,386 `ICU_ADMISSION_FLAG//…` events, one per stay with an admission).
 - **Labs are timed at the specimen collection** (`Collection Datetime`): MOVER gives no result time, so a
     result appears before it was known.
 - **Categorical values are stripped.** A value that becomes part of a code loses the blanks around it, and
@@ -391,7 +398,7 @@ catalog of the output.
 - **Not extracted.** `patient_history` (`mrn`, `diagnosis_code`, `dx_name`: all diagnoses in the patient's
     record, with no time and no surgery) and `patient_coding` (billing codes, with no time and no surgery).
     In the tables that are read: the patient class (`PATIENT_CLASS_GROUP`, `PATIENT_CLASS_NM`; it can change
-    during a stay: 1,599 of the 52,389 stays have rows with more than one `PATIENT_CLASS_NM`),
+    during a stay: 1,599 of the 52,388 stays have rows with more than one `PATIENT_CLASS_NM`),
     `SURGERY_DATE` (a surgery is timed by `IN_OR_DTTM`), `DISCH_DISP_C` and `ASA_RATING` (the numeric class
     of `DISCH_DISP` and the name of `ASA_RATING_C`, both of which are read); the encounter types
     (`ENC_TYPE_C`, `ENC_TYPE_NM`); `ORDER_CLASS_NM`, `DISPLAY_NAME`, `ORDER_STATUS_NM`, `RECORD_TYPE`
@@ -404,10 +411,29 @@ catalog of the output.
 
 Properties of the release, measured on the full archive (MD5 above) and its build:
 
+- **Ids in scientific notation.** Every `MRN` and `LOG_ID` is a 16-character lowercase hex string. Some
+    look like numbers, all digits or digits, `e`, digits, and a spreadsheet rewrote those in scientific
+    notation in some tables: `d.ddE+dd` or `d.dddddE+dd` (3 or 6 significant digits, sometimes without a
+    trailing zero), both forms across the tables and within one. `patient_labs` and `patient_medications`
+    write every id intact, `patient_visit` its patient ids. The seven tables the ETL reads hold 37 `MRN` and
+    69 `LOG_ID` spellings in scientific notation. Each is the spreadsheet's spelling, `f"{float(v):.{k}E}"`,
+    of an intact id `v` found elsewhere in the release. The pre-stage repairs a spelling to the intact id of
+    the same kind that it matches, or, where several match, to the one the row's other id is linked to on an
+    intact row: all 37 `MRN`s and 68 of the `LOG_ID`s, on 76 rows of `patient_information`, 498 of
+    `patient_lda`, 619 of `patient_procedure events`, 53 of `patient_visit` and 249 of
+    `patient_post_op_complications`. One `LOG_ID` spelling stands for the surgeries of two patients and is
+    repaired per patient, as a surgery is found through its `LOG_ID` and its patient; one matches no intact
+    id and stays as written. Every repaired (`LOG_ID`, `MRN`) pair occurs intact elsewhere in the release.
+    Without the
+    repair, 2 patients were split into 2 subjects each, 16,714 rows of 24 patients of the cohort were left
+    out as rows of patients outside it (9,776 of `patient_labs`, 6,809 of `patient_medications`, 75 of
+    `patient_visit`, 44 of `patient_post_op_complications`, fewer than 20 of `patient_lda`), 286 visit and
+    complication rows found no stay, and 332 events had an `operation_id` in scientific notation. MOVER's
+    crosswalk `EPIC_MRN_PAT_ID.csv` is damaged the same way, does not repair them and is not read.
 - **Length of stay.** `LOS`, the `numeric_value` of `HOSPITAL_DISCHARGE//…`, is a whole number of days and
     lies within one day of the time from `HOSP_ADMSN_TIME` to `HOSP_DISCH_TIME` (both for 100.00 % of the
     discharge events, rounded): it equals the whole days elapsed for 84.52 % of them and the days rounded up
-    for 15.54 % (a stay of an exact number of days counts in both).
+    for 15.53 % (a stay of an exact number of days counts in both).
 - **Height and weight.** `HEIGHT` is written in feet and inches (`5' 7`, `5' 7.5`) and `WEIGHT` in ounces,
     EPIC's unit (MOVER's documentation: "grams (for SIS dataset) or ounces (for EPIC dataset)"). A height in
     another form, such as the placeholder `9' .999`, gives no value. After conversion, 100.00 % (rounded) of
@@ -440,13 +466,17 @@ Properties of the release, measured on the full archive (MD5 above) and its buil
 The release cannot be used in CI, so [`tests/conftest.py`](tests/conftest.py) writes a tiny, fully synthetic
 input with the release's file names, headers and quirks (two-digit years, a surgery's rows repeated, a
 `LOG_ID` on two patients, dates without a time of day, heights in feet and inches, weights in ounces, padded
-values, a patient missing from `patient_information`):
+values, a patient missing from `patient_information`; `tests/test_ids.py` adds ids in scientific notation):
 
 - [`tests/e2e_synthetic_test.py`](tests/e2e_synthetic_test.py) runs `meds-extract-run spec=MOVER` over it,
     pre-stage included, without the enrichment stage, and checks the events, times, values, identifiers and
     code metadata;
 - [`tests/test_pre_MEDS.py`](tests/test_pre_MEDS.py) runs the pre-stage's doctests and checks its side
     tables and each check that stops a run;
+- [`tests/test_ids.py`](tests/test_ids.py) checks the repair of ids in scientific notation (both forms, ids of
+    all digits and of digits, `e`, digits, ambiguous spellings, a spelling that would stand for two
+    patients), and runs the ETL over the synthetic input with a made-up patient whose ids are rewritten that
+    way;
 - [`tests/test_config.py`](tests/test_config.py) checks that the spec loads, that the pre-stage and its side
     tables are wired, that every event describes its codes, that no event time is a bare date column and that
     every time column is missing after the release date, the columns being those the pre-stage counts;
@@ -463,7 +493,7 @@ values, a patient missing from `patient_information`):
 
 The [Synthetic ETL workflow](.github/workflows/synthetic-etl.yaml) also generates raw files from the spec
 with [MESSY-synth](https://pypi.org/project/MESSY-synth/) and runs the ETL over them. MESSY-synth writes the
-three side tables itself, so the workflow skips the pre-stage (`skip_stages=[mover_side_tables]`), as
+four side tables itself, so the workflow skips the pre-stage (`skip_stages=[mover_side_tables]`), as
 eICU-MEDS skips its own on generator data. All of these check the spec's mechanics, not its agreement with
 the real release; never commit raw data or MEDS output derived from it.
 
