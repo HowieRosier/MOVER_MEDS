@@ -999,13 +999,20 @@ DEFAULT_CONFIG = {
 
 
 def run_stage(stage_cfg: Any, input_dir: Path) -> dict[str, Any]:
-    """The stage's work, on its config: find the input, build (or reuse) the shards, link them."""
+    """The stage's work, on its config: find the input, build (or reuse) the shards, link them.
+
+    The input is the option ``archive``, else ``$MOVER_FLOWSHEETS``, else found in ``input_dir`` or one of
+    the three folders above it (`find_source`). With the option ``cache_dir`` (or
+    ``$MOVER_FLOWSHEETS_CACHE``) the shards are built there, or reused from there if they were built from
+    the same input with the same options, and linked into the stage's output dir, so that a later run (the
+    stage's own output is deleted with the other intermediates) does not stream the archive again.
+    """
     archive = stage_cfg.get("archive") or os.environ.get("MOVER_FLOWSHEETS")
     search = [input_dir, *list(input_dir.parents)[:3]]
     source = find_source(archive, search)
     options = Options(**{k: stage_cfg.get(k, v) for k, v in asdict(Options()).items() if k in DEFAULT_CONFIG})
     out_dir = Path(stage_cfg.output_dir)
-    cache = stage_cfg.get("cache_dir")
+    cache = stage_cfg.get("cache_dir") or os.environ.get("MOVER_FLOWSHEETS_CACHE")
     if cache:
         summary = build(source, Path(cache), options)
         link_tree(Path(cache), out_dir)

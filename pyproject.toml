@@ -61,6 +61,10 @@ dev = [
 # hospital discharge (README, "Billing codes and diagnosis history (opt-in)"). Its file is written from
 # event_configs.yaml by scripts/write_with_billing_spec.py; its suMEDS stage uses the `MOVER` rules.
 "MOVER_with_billing" = "MOVER_MEDS:event_configs_with_billing.yaml"
+# The opt-in spec MOVER_with_flowsheets: MOVER plus the EPIC flowsheet measurements, through the
+# `mover_flowsheets` pre-stage (README, "Flowsheet measurements (opt-in)"). Its file is written from
+# event_configs.yaml by scripts/write_with_flowsheets_spec.py; its suMEDS stage uses the `MOVER` rules.
+"MOVER_with_flowsheets" = "MOVER_MEDS:event_configs_with_flowsheets.yaml"
 
 # Registers the suMEDS rules under the same name, so the spec's `sumeds_enrich` stage and
 # `suMEDS-enrich --rules MOVER` find them.
