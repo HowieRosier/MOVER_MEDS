@@ -69,8 +69,11 @@ sources:
   # The EPIC EMR archive, from MOVER's download server, which takes HTTP Basic credentials (sent by email
   # once the data use agreement of https://mover.ics.uci.edu/download.html is signed). MEDS-Extract's
   # `http` source takes a login only as a Python tuple, which YAML cannot write, so the credentials come
-  # as the Basic `Authorization` header: `MOVER_AUTH` holds `username:password` in base64. Only the
-  # archive's `EPIC_EMR/EMR` folder, the nine tables, is unpacked, and the archive is then deleted.
+  # as the Basic `Authorization` header: `MOVER_AUTH` holds `username:password` in base64. The SHA-256 is
+  # that of the tested archive (MOVER publishes its MD5, ad8756e62a8316a896580f6c6946ec2b): another
+  # release fails the check instead of being converted unnoticed. Only the archive's `EPIC_EMR/EMR`
+  # folder, the nine tables, is unpacked, and the archive is then deleted; a later run that finds the
+  # unpacked tables (the extraction marker records the SHA-256) downloads nothing.
   # `MOVER_DOWNLOAD_URL` points the download at a mirror of the server (the tests use a local one).
   dataset:
     - type: http
@@ -78,6 +81,7 @@ sources:
         Authorization: Basic ${oc.env:MOVER_AUTH}
       urls:
         - url: ${oc.env:MOVER_DOWNLOAD_URL,https://mover-download.ics.uci.edu}/EPIC_EMR.tar.gz
+          sha256: 1d86816cfc923da42041fcea94dbd364745849d6ea10663a08719aa9b344bf83
           unarchive: tar.gz
           archive_subdir: EPIC_EMR/EMR
           cleanup_archive: true

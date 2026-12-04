@@ -53,9 +53,10 @@ When you run this, the program will:
 
 1. Unless `do_download=false`: download `EPIC_EMR.tar.gz` (about 1.1 GB) from
     `https://mover-download.ics.uci.edu/` into `$MEDS_OUTPUT_DIR/.meds_extract_run/raw_input` (or
-    `download_dest_dir=`), unpack its `EPIC_EMR/EMR` folder there and delete the archive. The spec pins no
-    checksum for it (MOVER publishes MD5s, and MEDS-Extract verifies SHA-256 only), so a run that downloads
-    always downloads again; reuse a download with `do_download=false input_dir=<that folder>`.
+    `download_dest_dir=`), unpack its `EPIC_EMR/EMR` folder there and delete the archive. The spec pins the
+    archive's SHA-256 (`1d86816c…44bf83`, the archive whose MD5 is given under
+    [Dataset access](#dataset-access)), so another release fails the download instead of being converted
+    unnoticed, and a later run that finds the unpacked tables downloads nothing.
     `MOVER_DOWNLOAD_URL` replaces the server's address, for a mirror.
 2. Run the spec's pre-stage, `mover_side_tables` (this package's
     [`pre_MEDS.py`](src/MOVER_MEDS/pre_MEDS.py)). It checks the facts about the release that the spec relies

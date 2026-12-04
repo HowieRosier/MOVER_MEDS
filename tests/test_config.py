@@ -54,6 +54,7 @@ def test_the_download_source(monkeypatch):
             "EPIC_EMR/EMR",
             True,
         )
+        assert archive.sha256 == "1d86816cfc923da42041fcea94dbd364745849d6ea10663a08719aa9b344bf83"
         assert source._client.headers["Authorization"] == "Basic dXNlcjpwYXNz"
 
 
