@@ -9,6 +9,8 @@ under every surgery of a stay and across files, outcome and free-text items. Eve
 import doctest
 import io
 import json
+import subprocess
+import sys
 import tarfile
 from pathlib import Path
 
@@ -199,6 +201,18 @@ def test_missing_column_names_no_value(tmp_path: Path):
         fs.build(folder, tmp_path / "out", OPTIONS)
     assert "secret" not in str(err.value)
     assert "MEAS_VALUE" in str(err.value)
+
+
+def test_command_line(archive: Path, tmp_path: Path):
+    """`python -m MOVER_MEDS.flowsheets` builds the same shards outside a MEDS-Extract run."""
+    out = tmp_path / "cli"
+    flags = ["--min-surgeries", "2", "--min-value-patients", "3", "--n-buckets", "4", "--flush-rows", "3"]
+    subprocess.run(
+        [sys.executable, "-m", "MOVER_MEDS.flowsheets", str(archive), str(out), *flags], check=True
+    )
+    summary = json.loads((out / fs.SUMMARY_FILE).read_text())
+    assert summary["items"]["by_reason_left_out"]["rare"] == 1
+    assert len(list((out / fs.TABLE).glob("*.parquet"))) == 4
 
 
 def test_find_source_reports_where_it_looked(tmp_path: Path):
