@@ -43,10 +43,10 @@ When you run this, the program will:
     on, and stops the run with an error if one does not hold (see
     [How this ETL is defined](#how-this-etl-is-defined)). Then it writes four small side tables the spec
     joins into `$MEDS_OUTPUT_DIR/mover_side_tables`: `subjects` (an integer `subject_id` for every patient of
-    `patient_information`, with the inputs of `MEDS_BIRTH`), `surgeries` (the `LOG_ID` and hospital stay of
-    every surgery), `lab_names` and `medication_names` (one name per lab code and per medication id). Both
-    `subjects` and `surgeries` are keyed on the ids as each table writes them and repair the ids a spreadsheet
-    rewrote in scientific notation (see [Data notes](#data-notes)). The raw folder is never modified.
+    `patient_information`, under each spelling of its `MRN`, with the inputs of `MEDS_BIRTH`; see
+    [Data notes](#data-notes) on the spellings), `surgeries` (the repaired `LOG_ID` and the hospital stay of
+    every surgery), `lab_names` and `medication_names` (one name per
+    lab code and per medication id). The raw folder is never modified.
 2. Build the MEDS cohort from the seven tables the spec reads and write it to `$MEDS_OUTPUT_DIR` (`data/`
     and `metadata/`). All transformations and joins are declared in
     [`src/MOVER_MEDS/event_configs.yaml`](src/MOVER_MEDS/event_configs.yaml).
