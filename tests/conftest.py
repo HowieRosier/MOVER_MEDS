@@ -11,6 +11,9 @@ dataset.
 
 Subject ids are the ranks of the MRNs of `patient_information`, so patient `P[n]` below is subject
 `n + 1`. `ORPHAN` has rows in other tables only and is no subject, although its id sorts first.
+
+`patient_coding` and `patient_history` are read by the opt-in spec `MOVER_with_billing` only; the default
+spec runs over the same folder and ignores them.
 """
 
 from pathlib import Path
@@ -112,6 +115,43 @@ _INFO_ROWS = [
               f"9/{i + 1}/22 9:00", f"9/{i + 1}/22 10:00", f"9/{i + 1}/22 8:50", f"9/{i + 1}/22 10:10", f"9/{i + 1}/22 0:00")
         for i in range(5)
     ],
+]  # fmt: skip
+
+#: `patient_coding`, read by the opt-in spec `MOVER_with_billing` only: billing codes, no time, no surgery.
+_CODING_ROWS = [
+    # P[0]: an ICD-10-CM code written twice with its name and once with the spreadsheet error, an ICD-10-PCS
+    # code, a CPT code (no code set) whose NAME is a revenue centre, from two sources, an HCPCS code named `#NAME?`.
+    (P[0], "3", "Final Diagnosis Primary Code Set", "Acute posthemorrhagic anemia", "ICD-10-CM", "D62"),
+    (P[0], "3", "Final Diagnosis Primary Code Set", "Acute posthemorrhagic anemia", "ICD-10-CM", "D62"),
+    (P[0], "3", "Final Diagnosis Primary Code Set", "#NAME?", "ICD-10-CM", "D62"),
+    (P[0], "11", "ICD Procedure Primary Code Set", "Respiratory Ventilation, Greater than 96 Consecutive Hours", "ICD-10-PCS", "5A1955Z"),
+    (P[0], "21", "Charge CPT Code", "MADE-UP REVENUE CENTRE", None, "99999"),
+    (P[0], "22", "Coding CPT Code", "MADE-UP REVENUE CENTRE", None, "99999"),
+    (P[0], "21", "Charge CPT Code", "#NAME?", None, "J9999"),
+    # P[1]: two stays; an external cause.
+    (P[1], "5", "External Cause of Injury Primary Code Set", "Unspecified fall, initial encounter", "ICD-10-CM", "W19.XXXA"),
+    # P[6]: a stay without a discharge time, so no record end: not converted.
+    (P[6], "3", "Final Diagnosis Primary Code Set", "Acute appendicitis", "ICD-10-CM", "K35.80"),
+    # A row cut short (no code) and a patient who is not in patient_information: not converted.
+    (P[7], "3", "Final Di", None, None, None),
+    (ORPHAN, "3", "Final Diagnosis Primary Code Set", "Acute posthemorrhagic anemia", "ICD-10-CM", "D62"),
+]  # fmt: skip
+
+#: `patient_history`, read by the opt-in spec only: the diagnoses in the patient's record, no time.
+_HISTORY_ROWS = [
+    # P[0]: a code with two names (the more frequent one describes it), a diagnosis without a code, a code
+    # that has no ICD-9-CM shape.
+    (P[0], "428.0", "Heart failure"),
+    (P[0], "428.0", "Heart failure"),
+    (P[0], "428.0", "CHF"),
+    (P[0], None, "COVID-19"),
+    (P[0], "IMO0001", "Reserved"),
+    # P[3]: a stay whose surgery has no times; P[8]: a plain stay, the code under a third name.
+    (P[3], "401.9", "Hypertension"),
+    (P[8], "428.0", "Congestive heart failure"),
+    # Not converted: no record end; a patient who is not in patient_information.
+    (P[6], "401.9", "Hypertension"),
+    (ORPHAN, "250.00", "Diabetes"),
 ]  # fmt: skip
 
 TABLES: dict[str, pl.DataFrame] = {
@@ -281,6 +321,12 @@ TABLES: dict[str, pl.DataFrame] = {
             ],
         }
     ),
+    "patient_coding": pl.DataFrame(
+        _CODING_ROWS,
+        schema=["MRN", "SOURCE_KEY", "SOURCE_NAME", "NAME", "REF_BILL_CODE_SET_NAME", "REF_BILL_CODE"],
+        orient="row",
+    ),
+    "patient_history": pl.DataFrame(_HISTORY_ROWS, schema=["mrn", "diagnosis_code", "dx_name"], orient="row"),
 }
 
 
