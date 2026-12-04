@@ -1020,19 +1020,28 @@ def run_stage(stage_cfg: Any, input_dir: Path) -> dict[str, Any]:
     return build(source, out_dir, options)
 
 
-try:
-    from MEDS_transforms.stages import Stage
-except ModuleNotFoundError as error:  # pragma: no cover - depends on the environment
-    if error.name != "MEDS_transforms":
-        raise
-else:
+def _main(cfg) -> None:
+    """Write the flowsheet shards for the spec to read (worker 0 only)."""
+    if cfg.worker != 0:
+        return
+    run_stage(cfg.stage_cfg, Path(cfg.input_dir))
 
-    @Stage.register(stage_name=STAGE_NAME, is_metadata=False, default_config=DEFAULT_CONFIG)
-    def main(cfg) -> None:
-        """Write the flowsheet shards for the spec to read (worker 0 only)."""
-        if cfg.worker != 0:
-            return
-        run_stage(cfg.stage_cfg, Path(cfg.input_dir))
+
+# The stage is registered when the module is imported as itself (through its entry point), not when it
+# runs as `python -m MOVER_MEDS.flowsheets`: MEDS-Transforms rejects a second registration from `__main__`.
+# `main` must not exist before it is registered: the registration checks that the entry point cannot be
+# loaded yet, which is how it knows the entry point is this stage.
+if __name__ != "__main__":
+    try:
+        from MEDS_transforms.stages import Stage
+    except ModuleNotFoundError as error:  # pragma: no cover - depends on the environment
+        if error.name != "MEDS_transforms":
+            raise
+        main = _main
+    else:
+        main = Stage.register(
+            main_fn=_main, stage_name=STAGE_NAME, is_metadata=False, default_config=DEFAULT_CONFIG
+        )
 
 
 def cli(argv: list[str] | None = None) -> int:
