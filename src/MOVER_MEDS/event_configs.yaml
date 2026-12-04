@@ -63,7 +63,8 @@
 #     character, which is null when there is none (the idiom the MEDS ETLs use for units). The two
 #     tests on categorical values (a death, a free-text complication note) read the raw column, as
 #     the other MEDS ETLs write theirs; the pre-stage stops the run if those columns are padded.
-#   * Not extracted: `patient_history` and `patient_coding` (no time and no surgery), the patient
+#   * Not extracted: `patient_history` and `patient_coding` (no time and no surgery; the opt-in spec
+#     `MOVER_with_billing` adds them, at the patient's last hospital discharge), the patient
 #     class group (`PATIENT_CLASS_NM` is read), `NOTE_TEXT` of the procedure events (free text, filled in
 #     210 of 640,223 rows) and the free-text columns of `patient_lda`.
 

@@ -28,6 +28,18 @@ computes it and the config joins the results back:
   name on every row and some codes carry several spellings; a code gets its most frequent name, so
   that `metadata/codes.parquet` has one description per code.
 
+With the option `with_billing`, which the opt-in spec `MOVER_with_billing` sets, it also reads the two tables
+without a time that the default spec leaves out (`BILLING_TABLES`), adds their spellings of patient ids to
+`subjects`, and writes their side tables:
+
+- `billing_code_names`: one description per ICD-10-CM and ICD-10-PCS code of `patient_coding`, its most
+  frequent `NAME` but the spreadsheet error `#NAME?`. The CPT and HCPCS codes get none: their `NAME` is a
+  revenue centre, not the code's description, and CPT's own descriptions are licensed.
+- `history_names`: one description per ICD-9-CM code of `patient_history`, its most frequent `dx_name`.
+
+Their events are placed at the patient's last hospital discharge, the `record_end` of `subjects`
+(`build_record_ends`), which every run writes.
+
 It also checks the facts about the release that the config relies on, and stops the run when one does
 not hold:
 
@@ -87,6 +99,20 @@ OTHER_TABLES = {
     "patient_post_op_complications": "MRN",
 }
 
+#: The raw tables only the opt-in spec `MOVER_with_billing` reads (option `with_billing`), and the name of
+#: their patient column. They have no time and no surgery: their events sit at the patient's `record_end`.
+BILLING_TABLES = {
+    "patient_coding": "MRN",
+    "patient_history": "mrn",
+}
+
+#: The value a spreadsheet wrote for some `NAME`s of `patient_coding` (a formula error): no name.
+SPREADSHEET_ERROR = "#NAME?"
+
+#: The code sets of `patient_coding` whose `NAME` describes the code. The CPT and HCPCS rows have no code set
+#: name, and their `NAME` is a revenue centre.
+DESCRIBED_CODE_SETS = ("ICD-10-CM", "ICD-10-PCS")
+
 #: The side table of the surgeries and the raw tables that join it, with their patient column.
 SURGERY_TABLE = "surgeries"
 SURGERY_TABLES = {STAY_TABLE: "MRN", "patient_visit": "mrn", "patient_post_op_complications": "MRN"}
@@ -127,6 +153,13 @@ TIME_COLUMNS = {
 NAME_TABLES = {
     "lab_names": ("patient_labs", "Lab Code", "Lab Name"),
     "medication_names": ("patient_medications", "MEDICATION_ID", "MEDICATION_NM"),
+}
+
+#: The same for the tables of `BILLING_TABLES` (option `with_billing`). A billing code is a code of a code
+#: set: the side table is keyed on both.
+BILLING_NAME_TABLES = {
+    "billing_code_names": ("patient_coding", ["REF_BILL_CODE_SET_NAME", "REF_BILL_CODE"], "NAME"),
+    "history_names": ("patient_history", "diagnosis_code", "dx_name"),
 }
 
 #: The run stops when more than this share of the hospital stays break an assumption of the config.
@@ -195,6 +228,72 @@ def build_subject_ids(cohort: pl.LazyFrame, spellings: pl.LazyFrame) -> pl.LazyF
         .unique()
         .join(ranks, on="repaired_MRN", how="inner")
         .sort("subject_id", "MRN")
+    )
+
+
+def build_record_ends(stays: pl.LazyFrame) -> pl.LazyFrame:
+    """The end of each patient's record: the patient's last hospital discharge.
+
+    Args:
+        stays: The raw `patient_information` table (columns read as text).
+
+    Returns:
+        A frame of `MRN` and `record_end` (a datetime, or null), one row per patient with an id.
+
+    `record_end` is the latest discharge of a stay the config emits (both ends by the release date, the
+    admission no later than the discharge). It is null when an admission or a discharge time of the
+    patient lies after it: a later stay without a usable discharge, whose records would otherwise sit
+    before that stay. The opt-in spec places the records without a time and without a stay, billing codes
+    and the diagnosis history, there, so that they are never before anything they may describe.
+
+    Examples:
+        >>> info = pl.LazyFrame({
+        ...     "MRN": ["a", "a", "a", "b", "c", "c", "d", "e"],
+        ...     "HOSP_ADMSN_TIME": [
+        ...         "1/2/20 8:05", "1/2/20 8:05", "3/1/21 9:00", "5/6/22 9:00", "7/1/22 6:00", "8/1/22 7:00",
+        ...         "9/1/22 7:00", "1/1/20 8:00",
+        ...     ],
+        ...     "HOSP_DISCH_TIME": [
+        ...         "1/9/20 12:30", "1/9/20 12:30", "3/4/21 10:00", "5/5/22 9:00", "7/5/22 7:00", None,
+        ...         "3/14/58 17:46", "1/3/20 8:00",
+        ...     ],
+        ... })
+        >>> build_record_ends(info).collect()
+        shape: (5, 2)
+        ┌─────┬─────────────────────┐
+        │ MRN ┆ record_end          │
+        │ --- ┆ ---                 │
+        │ str ┆ datetime[μs]        │
+        ╞═════╪═════════════════════╡
+        │ a   ┆ 2021-03-04 10:00:00 │
+        │ b   ┆ null                │
+        │ c   ┆ null                │
+        │ d   ┆ null                │
+        │ e   ┆ 2020-01-03 08:00:00 │
+        └─────┴─────────────────────┘
+
+        Patient `a`'s last stay ends last; `b`'s only stay ends before it starts; `c`'s second stay has no
+        discharge time; `d`'s only discharge lies after the release date.
+    """
+    times = stays.select(
+        _text("MRN").alias("MRN"),
+        *(
+            _text(column).str.to_datetime(STAY_TIME_FORMAT, time_unit="us").alias(alias)
+            for column, alias in (("HOSP_ADMSN_TIME", "_adm"), ("HOSP_DISCH_TIME", "_disch"))
+        ),
+    ).with_columns(pl.when(pl.col(c) <= RELEASE_END).then(pl.col(c)).alias(c) for c in ("_adm", "_disch"))
+    emitted = pl.when(pl.col("_disch") >= pl.col("_adm")).then(pl.col("_disch"))
+    return (
+        times.drop_nulls("MRN")
+        .group_by("MRN")
+        .agg(
+            emitted.max().alias("_last"),
+            pl.max_horizontal(pl.col("_adm").max(), pl.col("_disch").max()).alias("_latest"),
+        )
+        .select(
+            "MRN", pl.when(pl.col("_last") >= pl.col("_latest")).then(pl.col("_last")).alias("record_end")
+        )
+        .sort("MRN")
     )
 
 
@@ -333,17 +432,17 @@ def build_surgeries(spellings: pl.LazyFrame, stays: pl.LazyFrame) -> pl.LazyFram
     )
 
 
-def build_names(rows: pl.LazyFrame, code: str, name: str) -> pl.LazyFrame:
+def build_names(rows: pl.LazyFrame, code: str | list[str], name: str) -> pl.LazyFrame:
     """Choose one name per code: the most frequent one, the first in sorted order on a tie.
 
     Args:
         rows: The raw table (columns read as text).
-        code: The code column.
+        code: The code column, or the columns that together are the code (e.g. a code set and a code).
         name: The name column.
 
     Returns:
-        A frame of `code` (under its own name) and `description`, one row per code that has at least
-        one non-blank name, sorted by code.
+        A frame of the `code` column(s) (under their own names) and `description`, one row per code that
+        has at least one non-blank name, sorted by code.
 
     Examples:
         >>> rows = pl.LazyFrame({
@@ -364,15 +463,43 @@ def build_names(rows: pl.LazyFrame, code: str, name: str) -> pl.LazyFrame:
         `718-7` has two names once each and takes the first in sorted order; `999-9` has only a blank
         name and the row without a code is ignored, so neither has a row.
     """
+    codes = [code] if isinstance(code, str) else list(code)
     return (
-        rows.select(_text(code).alias(code), _text(name).alias("description"))
+        rows.select(*(_text(c).alias(c) for c in codes), _text(name).alias("description"))
         .drop_nulls()
-        .group_by(code, "description")
+        .group_by(*codes, "description")
         .len()
-        .sort([code, "len", "description"], descending=[False, True, False])
-        .unique(code, keep="first", maintain_order=True)
-        .select(code, "description")
+        .sort([*codes, "len", "description"], descending=[False] * len(codes) + [True, False])
+        .unique(codes, keep="first", maintain_order=True)
+        .select(*codes, "description")
     )
+
+
+def build_billing_code_names(rows: pl.LazyFrame) -> pl.LazyFrame:
+    """One description per ICD-10 code of `patient_coding`; none for the CPT and HCPCS codes.
+
+    Args:
+        rows: The raw `patient_coding` table (columns read as text).
+
+    Returns:
+        A frame of `REF_BILL_CODE_SET_NAME`, `REF_BILL_CODE` and `description`: per code of a set of
+        `DESCRIBED_CODE_SETS`, its most frequent `NAME` (`build_names`), leaving out `#NAME?`.
+
+    Examples:
+        >>> rows = pl.LazyFrame({
+        ...     "REF_BILL_CODE_SET_NAME": ["ICD-10-CM", "ICD-10-CM", "ICD-10-PCS", None, "ICD-10-CM"],
+        ...     "REF_BILL_CODE": ["D62", "D62", "5A1955Z", "99999", "R11.0"],
+        ...     "NAME": ["Posthemorrhagic anemia", "#NAME?", "Ventilation", "A revenue centre", "#NAME?"],
+        ... })
+        >>> build_billing_code_names(rows).collect().rows()
+        [('ICD-10-CM', 'D62', 'Posthemorrhagic anemia'), ('ICD-10-PCS', '5A1955Z', 'Ventilation')]
+
+        The row without a code set (a CPT or HCPCS code) gives no description, and neither does a code whose
+        only name is `#NAME?`.
+    """
+    set_name, code = BILLING_NAME_TABLES["billing_code_names"][1]
+    described = rows.filter(_text(set_name).is_in(DESCRIBED_CODE_SETS) & (_text("NAME") != SPREADSHEET_ERROR))
+    return build_names(described, [set_name, code], "NAME")
 
 
 def check_stays(stays: pl.LazyFrame) -> dict[str, int]:
@@ -596,6 +723,38 @@ def count_rows_outside_cohort(ids: pl.LazyFrame, subjects: pl.DataFrame) -> dict
     return {k: int(v) for k, v in counts.row(0, named=True).items()}
 
 
+def count_rows_without_record_end(ids: pl.LazyFrame, subjects: pl.DataFrame) -> dict[str, int]:
+    """Count the rows of a table whose patient is a subject without a `record_end`.
+
+    Args:
+        ids: The patient ids of one raw table: `MRN` as written and `rows`, the number of rows with it.
+        subjects: The `subjects` side table, with `record_end`.
+
+    Returns:
+        `rows_without_record_end`: the rows of subjects whose `record_end` is null (an event placed there
+        has no time and is not emitted); `patients_without_record_end`: the distinct patients on them.
+
+    Examples:
+        >>> subjects = pl.DataFrame({
+        ...     "MRN": ["a", "1.0E+15", "b"], "repaired_MRN": ["a", "a", "b"], "record_end": [None, None, 1],
+        ... })
+        >>> ids = pl.LazyFrame({"MRN": ["a", "1.0E+15", "b", "c"], "rows": [2, 1, 4, 1]})
+        >>> count_rows_without_record_end(ids, subjects)
+        {'rows_without_record_end': 3, 'patients_without_record_end': 1}
+    """
+    ended = subjects.lazy().filter(pl.col("record_end").is_null()).select("MRN", "repaired_MRN")
+    counts = (
+        ids.select("MRN", "rows")
+        .join(ended, on="MRN")
+        .select(
+            pl.col("rows").sum().alias("rows_without_record_end"),
+            pl.col("repaired_MRN").n_unique().alias("patients_without_record_end"),
+        )
+        .collect()
+    )
+    return {k: int(v or 0) for k, v in counts.row(0, named=True).items()}
+
+
 def _shown(counts: dict[str, int]) -> dict[str, int | str]:
     """`counts` for a log line: counts from 1 to 19 are not given as numbers (a log may be shared)."""
     return {k: (v if v == 0 or v >= 20 else "fewer than 20") for k, v in counts.items()}
@@ -621,13 +780,16 @@ def _write(table: pl.DataFrame, out: Path) -> Path:
     return out
 
 
-def write_side_tables(raw_input_dir: Path, output_dir: Path) -> list[Path]:
+def write_side_tables(raw_input_dir: Path, output_dir: Path, with_billing: bool = False) -> list[Path]:
     """Write the side tables of the release in `raw_input_dir` to `output_dir`.
 
     Args:
         raw_input_dir: The EMR folder of MOVER's EPIC release, as unpacked.
         output_dir: Where to write `subjects.parquet`, `surgeries.parquet`, `lab_names.parquet` and
             `medication_names.parquet`; created if needed.
+        with_billing: Also read `patient_coding` and `patient_history` (`BILLING_TABLES`), for the opt-in
+            spec `MOVER_with_billing`: add their spellings of patient ids to `subjects`, and write
+            `billing_code_names.parquet` and `history_names.parquet`.
 
     Returns:
         The written files.
@@ -643,6 +805,7 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path) -> list[Path]:
     raw_input_dir, output_dir = Path(raw_input_dir), Path(output_dir)
     stays = _scan(raw_input_dir, STAY_TABLE)
     others = {table: _scan(raw_input_dir, table) for table in OTHER_TABLES}  # also: every table is there
+    billing = {table: _scan(raw_input_dir, table) for table in BILLING_TABLES} if with_billing else {}
 
     # The ids of every row, as each table spells them: small, and read once for all that follows.
     ids = pl.concat(
@@ -659,6 +822,22 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path) -> list[Path]:
             f"config reads; one that is not repaired stays as it is): {_shown(repaired[kind])}"
         )
     ids = ids.join(repairs, on=["LOG_ID", "MRN"], how="left", nulls_equal=True)
+    billing_ids = None
+    if billing:
+        # The two tables have no LOG_ID. Their spellings are repaired against the ids of all tables, but
+        # the repairs of the other tables stay those above, so that their events are the default spec's.
+        billing_ids = pl.concat(
+            count_ids(
+                rows.with_columns(pl.lit(None, pl.String).alias("LOG_ID")), BILLING_TABLES[table]
+            ).with_columns(pl.lit(table).alias("table"))
+            for table, rows in billing.items()
+        ).collect(engine="streaming")
+        all_repairs, all_repaired = resolve_ids(pl.concat([ids.select(KINDS), billing_ids.select(KINDS)]))
+        logger.info(
+            "MRNs a spreadsheet wrote in scientific notation, with the tables of the opt-in spec "
+            f"({', '.join(BILLING_TABLES)}): {_shown(all_repaired['MRN'])}"
+        )
+        billing_ids = billing_ids.join(all_repairs, on=["LOG_ID", "MRN"], how="left", nulls_equal=True)
     # patient_information with its ids repaired: the stays and surgeries the config emits.
     info = (
         stays.with_columns(_text("LOG_ID").alias("LOG_ID"), _text("MRN").alias("MRN"))
@@ -696,17 +875,22 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path) -> list[Path]:
 
     output_dir.mkdir(parents=True, exist_ok=True)
     # Sorted, so that a rerun writes the same file (a join does not keep the order of its left side).
-    spellings = ids.lazy().select("MRN", "repaired_MRN")
+    spellings = pl.concat(
+        [frame.lazy().select("MRN", "repaired_MRN") for frame in (ids, billing_ids) if frame is not None]
+    )
     subjects = (
         build_subject_ids(info.select("MRN"), spellings)
         .join(build_first_admissions(info).rename({"MRN": "repaired_MRN"}), on="repaired_MRN", how="left")
+        .join(build_record_ends(info).rename({"MRN": "repaired_MRN"}), on="repaired_MRN", how="left")
         .sort("subject_id", "MRN")
         .collect()
     )
     written = [_write(subjects, output_dir / "subjects.parquet")]
+    without_end = subjects.filter(pl.col("record_end").is_null())["subject_id"].n_unique()
     logger.info(
         f"Wrote {subjects.height:,} subject rows ({subjects['subject_id'].n_unique():,} patients of "
-        f"{STAY_TABLE}, under every spelling of their MRN)"
+        f"{STAY_TABLE}, under every spelling of their MRN; without a record end, a last hospital discharge: "
+        f"{_shown({'patients': without_end})['patients']})"
     )
     surgery_table = build_surgeries(
         ids.lazy().filter(pl.col("table").is_in(list(SURGERY_TABLES))), info
@@ -719,22 +903,41 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path) -> list[Path]:
             f"Rows of {table} by patient (a row whose patient is not in {STAY_TABLE} is not converted; an "
             f"MRN in scientific notation is repaired first): {_shown(outside)}"
         )
+    for table in BILLING_TABLES if billing_ids is not None else ():
+        table_ids = billing_ids.lazy().filter(pl.col("table") == table)
+        outside = count_rows_outside_cohort(table_ids, subjects)
+        logger.info(
+            f"Rows of {table} by patient (a row whose patient is not in {STAY_TABLE} is not converted; an "
+            f"MRN in scientific notation is repaired first): {_shown(outside)}"
+        )
+        late = count_rows_without_record_end(table_ids, subjects)
+        logger.info(
+            f"Rows of {table} whose patient has no record end (last hospital discharge; not converted): "
+            f"{_shown(late)}"
+        )
     for table, columns in TIME_COLUMNS.items():
         late = count_after_release(stays if table == STAY_TABLE else others[table], columns)
         logger.info(
             f"Times of {table} after the release date ({RELEASE_END:%Y-%m-%d}; treated as missing, so the "
             f"event they would time is not emitted): {_shown(late)}"
         )
-    for side_table, (raw_table, code, name) in NAME_TABLES.items():
-        names = build_names(_scan(raw_input_dir, raw_table), code, name).collect()
+    name_tables = {**NAME_TABLES, **(BILLING_NAME_TABLES if with_billing else {})}
+    for side_table, (raw_table, code, name) in name_tables.items():
+        rows = _scan(raw_input_dir, raw_table)
+        if side_table == "billing_code_names":
+            names = build_billing_code_names(rows).collect()
+        else:
+            names = build_names(rows, code, name).collect()
         written.append(_write(names, output_dir / f"{side_table}.parquet"))
         logger.info(f"Wrote {names.height:,} rows of {side_table}")
     return written
 
 
-@Stage.register(stage_name=STAGE_NAME, is_metadata=False, default_config={})
+@Stage.register(stage_name=STAGE_NAME, is_metadata=False, default_config={"with_billing": False})
 def main(cfg) -> None:
     """Write the side tables of the release in ``input_dir`` for the spec to join."""
     if cfg.worker != 0:
         return
-    write_side_tables(Path(cfg.input_dir), Path(cfg.stage_cfg.output_dir))
+    write_side_tables(
+        Path(cfg.input_dir), Path(cfg.stage_cfg.output_dir), with_billing=bool(cfg.stage_cfg.with_billing)
+    )
