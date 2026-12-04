@@ -37,8 +37,8 @@ without a time that the default spec leaves out (`BILLING_TABLES`), adds their s
   revenue centre, not the code's description, and CPT's own descriptions are licensed.
 - `history_names`: one description per ICD-9-CM code of `patient_history`, its most frequent `dx_name`.
 
-Their events are placed at the patient's last hospital discharge, the `record_end` of `subjects`
-(`build_record_ends`), which every run writes.
+Their events are placed at the end of the patient's hospital record, the last discharge, which is the
+`record_end` of `subjects` (`build_record_ends`); every run writes it.
 
 It also checks the facts about the release that the config relies on, and stops the run when one does
 not hold:
@@ -232,19 +232,22 @@ def build_subject_ids(cohort: pl.LazyFrame, spellings: pl.LazyFrame) -> pl.LazyF
 
 
 def build_record_ends(stays: pl.LazyFrame) -> pl.LazyFrame:
-    """The end of each patient's record: the patient's last hospital discharge.
+    """The end of each patient's hospital record: the last discharge, or a surgery's last event if later.
 
     Args:
-        stays: The raw `patient_information` table (columns read as text).
+        stays: The raw `patient_information` table (columns read as text), with its ids repaired.
 
     Returns:
         A frame of `MRN` and `record_end` (a datetime, or null), one row per patient with an id.
 
     `record_end` is the latest discharge of a stay the config emits (both ends by the release date, the
-    admission no later than the discharge). It is null when an admission or a discharge time of the
-    patient lies after it: a later stay without a usable discharge, whose records would otherwise sit
-    before that stay. The opt-in spec places the records without a time and without a stay, billing codes
-    and the diagnosis history, there, so that they are never before anything they may describe.
+    admission no later than the discharge), or the latest event of a surgery of the patient where that is
+    later: the config times a surgery without an operating-room or anesthesia time at 23:59:59 of its date,
+    which can be after a discharge on the same day. It is null when an admission or a discharge time of
+    the patient lies after the last discharge: a later stay without a usable discharge, whose records would
+    otherwise sit before that stay. The opt-in spec places the records without a time and without a stay,
+    billing codes and the diagnosis history, there, so that they are never before anything the release
+    times in `patient_information`.
 
     Examples:
         >>> info = pl.LazyFrame({
@@ -256,6 +259,13 @@ def build_record_ends(stays: pl.LazyFrame) -> pl.LazyFrame:
         ...     "HOSP_DISCH_TIME": [
         ...         "1/9/20 12:30", "1/9/20 12:30", "3/4/21 10:00", "5/5/22 9:00", "7/5/22 7:00", None,
         ...         "3/14/58 17:46", "1/3/20 8:00",
+        ...     ],
+        ...     "IN_OR_DTTM": ["1/2/20 9:00", None, "3/2/21 9:00", None, None, None, None, None],
+        ...     "OUT_OR_DTTM": ["1/2/20 11:00", None, "3/2/21 10:00", None, None, None, None, None],
+        ...     "AN_START_DATETIME": [None] * 8,
+        ...     "AN_STOP_DATETIME": [None] * 8,
+        ...     "SURGERY_DATE": [
+        ...         "1/2/20 0:00", "1/9/20 0:00", "3/2/21 0:00", None, None, None, None, "1/3/20 0:00",
         ...     ],
         ... })
         >>> build_record_ends(info).collect()
@@ -269,29 +279,41 @@ def build_record_ends(stays: pl.LazyFrame) -> pl.LazyFrame:
         │ b   ┆ null                │
         │ c   ┆ null                │
         │ d   ┆ null                │
-        │ e   ┆ 2020-01-03 08:00:00 │
+        │ e   ┆ 2020-01-03 23:59:59 │
         └─────┴─────────────────────┘
 
         Patient `a`'s last stay ends last; `b`'s only stay ends before it starts; `c`'s second stay has no
-        discharge time; `d`'s only discharge lies after the release date.
+        discharge time; `d`'s only discharge lies after the release date; `e`'s surgery has only its date,
+        the day of the discharge, and sits at the end of that day.
     """
-    times = stays.select(
-        _text("MRN").alias("MRN"),
-        *(
-            _text(column).str.to_datetime(STAY_TIME_FORMAT, time_unit="us").alias(alias)
-            for column, alias in (("HOSP_ADMSN_TIME", "_adm"), ("HOSP_DISCH_TIME", "_disch"))
-        ),
-    ).with_columns(pl.when(pl.col(c) <= RELEASE_END).then(pl.col(c)).alias(c) for c in ("_adm", "_disch"))
-    emitted = pl.when(pl.col("_disch") >= pl.col("_adm")).then(pl.col("_disch"))
+
+    def parsed(column: str) -> pl.Expr:
+        time = _text(column).str.to_datetime(STAY_TIME_FORMAT, time_unit="us")
+        return pl.when(time <= RELEASE_END).then(time)
+
+    adm, disch = parsed("HOSP_ADMSN_TIME"), parsed("HOSP_DISCH_TIME")
+    surgery = pl.coalesce(
+        parsed("IN_OR_DTTM"),
+        parsed("AN_START_DATETIME"),
+        parsed("SURGERY_DATE").dt.replace(hour=23, minute=59, second=59),
+    )
+    surgery_end = pl.max_horizontal(surgery, parsed("OUT_OR_DTTM"), parsed("AN_STOP_DATETIME"))
     return (
-        times.drop_nulls("MRN")
+        stays.select(
+            _text("MRN").alias("MRN"), adm.alias("_adm"), disch.alias("_disch"), surgery_end.alias("_op")
+        )
+        .drop_nulls("MRN")
         .group_by("MRN")
         .agg(
-            emitted.max().alias("_last"),
+            pl.when(pl.col("_disch") >= pl.col("_adm")).then(pl.col("_disch")).max().alias("_last"),
             pl.max_horizontal(pl.col("_adm").max(), pl.col("_disch").max()).alias("_latest"),
+            pl.col("_op").max().alias("_op"),
         )
         .select(
-            "MRN", pl.when(pl.col("_last") >= pl.col("_latest")).then(pl.col("_last")).alias("record_end")
+            "MRN",
+            pl.when(pl.col("_last") >= pl.col("_latest"))
+            .then(pl.max_horizontal("_last", "_op"))
+            .alias("record_end"),
         )
         .sort("MRN")
     )
@@ -889,7 +911,7 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path, with_billing: bool 
     without_end = subjects.filter(pl.col("record_end").is_null())["subject_id"].n_unique()
     logger.info(
         f"Wrote {subjects.height:,} subject rows ({subjects['subject_id'].n_unique():,} patients of "
-        f"{STAY_TABLE}, under every spelling of their MRN; without a record end, a last hospital discharge: "
+        f"{STAY_TABLE}, under every spelling of their MRN; without a record end: "
         f"{_shown({'patients': without_end})['patients']})"
     )
     surgery_table = build_surgeries(
@@ -912,7 +934,7 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path, with_billing: bool 
         )
         late = count_rows_without_record_end(table_ids, subjects)
         logger.info(
-            f"Rows of {table} whose patient has no record end (last hospital discharge; not converted): "
+            f"Rows of {table} whose patient has no record end (no usable last discharge; not converted): "
             f"{_shown(late)}"
         )
     for table, columns in TIME_COLUMNS.items():

@@ -4,7 +4,7 @@
 its own blocks for the two tables after it. These tests check that the copy is up to date and changes
 nothing but the dataset name and the pre-stage option, then run `meds-extract-run spec=MOVER_with_billing`
 over the synthetic release of `conftest.py` (without the suMEDS enrichment) and check that the two tables'
-events sit at each patient's last hospital discharge, never without a time, under their own prefixes;
+events sit at the end of each patient's hospital record, never without a time, under their own prefixes;
 that a CPT code gets no description and no revenue-centre name; and that every other event and code is
 exactly what the default spec builds from the same input.
 """
@@ -30,7 +30,7 @@ NOT_TABLES = {"etl", "sources", "_defaults"}
 #: The code prefixes of the two tables, and the events that are not theirs.
 NEW_PREFIXES = ("BILLING//", "DIAGNOSIS_HISTORY//")
 NEW = pl.col("code").str.starts_with(NEW_PREFIXES[0]) | pl.col("code").str.starts_with(NEW_PREFIXES[1])
-#: The last hospital discharge of the subjects with events of the two tables (`conftest.py`).
+#: The end of the hospital record, the last discharge, of the subjects with events of the two tables.
 RECORD_END = {
     1: datetime(2020, 1, 9, 12, 30),
     2: datetime(2021, 3, 9, 20, 0),  # the second of two stays
@@ -161,7 +161,7 @@ def test_the_events_of_the_two_tables(opt_in_output: Path):
         (4, "DIAGNOSIS_HISTORY//ICD//9CM//401.9"),
         (9, "DIAGNOSIS_HISTORY//ICD//9CM//428.0"),
     ]  # not: the patient without a record end (subject 7), the row without a code, ORPHAN
-    # Each at the subject's last hospital discharge, which is the subject's last HOSPITAL_DISCHARGE event.
+    # Each at the end of the subject's hospital record: here the subject's last HOSPITAL_DISCHARGE event.
     assert {(s, t) for s, t in new.select("subject_id", "time").rows()} == set(RECORD_END.items())
     discharges = events.filter(pl.col("code").str.starts_with("HOSPITAL_DISCHARGE//"))
     last = dict(discharges.group_by("subject_id").agg(pl.col("time").max()).rows())
@@ -293,14 +293,14 @@ def test_the_rows_without_a_record_end_are_counted(raw_dir: Path, tmp_path: Path
     lines = [r.getMessage() for r in caplog.records]
     for table in BILLING_TABLES:
         assert (
-            f"Rows of {table} whose patient has no record end (last hospital discharge; not converted): "
+            f"Rows of {table} whose patient has no record end (no usable last discharge; not converted): "
             "{'rows_without_record_end': 'fewer than 20', 'patients_without_record_end': 'fewer than 20'}"
         ) in lines
 
 
 def test_a_spelling_in_scientific_notation_of_the_two_tables_is_repaired(raw_dir: Path, tmp_path: Path):
-    """A spreadsheet wrote some MRNs of `patient_coding` in scientific notation (#4): with the option, such
-    a spelling joins `subjects` under its patient; without it, only the default tables' spellings do."""
+    """A spreadsheet wrote some MRNs of `patient_coding` in scientific notation (#4): with the option, such a
+    spelling joins `subjects` under its patient; without it, only the default tables' spellings do."""
     release = tmp_path / "release"
     shutil.copytree(raw_dir, release)
     patient, spelled = "1234567890123456", "1.23E+15"  # made up; an MRN that looks like a number
