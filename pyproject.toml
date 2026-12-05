@@ -11,6 +11,7 @@ name = "MOVER-MEDS"
 version = "0.5.0"
 authors = [
   { name="Haoyu Gong", email="haoyu.gong@duke.edu" },
+  { name="Robin van de Water" },
 ]
 description = "An ETL to extract the MOVER (Medical Informatics Operating Room Vitals and Events Repository, UC Irvine) EPIC EMR dataset into the MEDS format."
 readme = "README.md"

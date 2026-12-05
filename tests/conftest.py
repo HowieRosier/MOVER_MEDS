@@ -82,8 +82,9 @@ _INFO_ROWS = [
     _info("L01", P[0], "Home Routine", "1/2/20 8:05", "1/9/20 12:30", "7.2", "Yes", "70", "5' 7", "2560.0", "Female",
           "General", "3.0", "Severe Systemic Disease", "CABG", "1/2/20 9:00", "1/2/20 13:00", "1/2/20 8:50", "1/2/20 13:10",
           "1/2/20 0:00"),
+    # The second surgery has an operating-room time but no start of anesthesia.
     _info("L02", P[0], "Home Routine", "1/2/20 8:05", "1/9/20 12:30", "7.2", "No", "70", "5' 7.5", "2560.0", "Female",
-          None, "2.0", "Mild Systemic Disease", "WASHOUT", "1/5/20 14:00", "1/5/20 15:00", "1/5/20 13:50", "1/5/20 15:10",
+          None, "2.0", "Mild Systemic Disease", "WASHOUT", "1/5/20 14:00", "1/5/20 15:00", None, "1/5/20 15:10",
           "1/5/20 0:00"),
     # P[1]: dies in hospital at the age cap; a later stay of the same patient (organ procurement, ASA 6).
     # The anesthesia type has a blank after it, as some values of the release do.

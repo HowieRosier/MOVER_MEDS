@@ -191,9 +191,9 @@ patient_information:
       # admission without a discharge would leave the stay open for whatever follows it.
       stay_adm_t: "$adm_t if $disch_t >= $adm_t"
       stay_disch_t: "$disch_t if $disch_t >= $adm_t"
-      # The time of the surgery's own events (procedure, ASA class, patient class, anesthesia type, height,
-      # weight): the entry to the operating room; where the release has none (about a tenth of the
-      # surgeries), the start of anesthesia; else the end of SURGERY_DATE, a date (always at 00:00), so that
+      # The time of the surgery's own events (procedure, ASA class, patient class, height, weight): the entry
+      # to the operating room; where the release has none (about a tenth of the surgeries), the start of
+      # anesthesia; else the end of SURGERY_DATE, a date (always at 00:00), so that
       # nothing is placed before it could be known, but no later than the discharge of the surgery's stay
       # (a same-day outpatient surgery whose patient went home that day). `$x == $x` holds exactly where $x
       # is present; a comparison with a missing time is null, and `A if <null> else B` is B.
@@ -206,6 +206,14 @@ patient_information:
       # The text_value of those events where the time is not the entry to the operating room.
       surgery_t_source: >-
         "ANESTHESIA_START" if (not $_has_in_or and $_has_an_start) else
+        (("SURGERY_DATE_AT_DISCHARGE" if $_capped_at_discharge else "SURGERY_DATE_END_OF_DAY")
+        if not ($_has_in_or or $_has_an_start))
+      # The anesthesia type belongs to the anesthetic, so it sits at the start of anesthesia; where the release
+      # has none, at the surgery's other times in the same order (the entry to the operating room, else the
+      # capped end of SURGERY_DATE), with a text_value that says which.
+      anesthesia_t: "$an_start_t ?? $in_or_t ?? $_surgery_date_t"
+      anesthesia_t_source: >-
+        "OR_ENTRY" if ($_has_in_or and not $_has_an_start) else
         (("SURGERY_DATE_AT_DISCHARGE" if $_capped_at_discharge else "SURGERY_DATE_END_OF_DAY")
         if not ($_has_in_or or $_has_an_start))
       # 365.25 days in microseconds, so that the half year is exact.
@@ -347,15 +355,15 @@ patient_information:
           f"ASA physical status {$_asa} (MOVER patient_information.ASA_RATING_C)"
   anesthesia_type:
     code: 'f"ANESTHESIA_TYPE//{$_anesthesia_type}"'
-    time: $surgery_t
-    text_value: $surgery_t_source
+    time: $anesthesia_t
+    text_value: $anesthesia_t_source
     operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         description: >-
           f"Primary anesthesia type: {$_anesthesia_type} (MOVER
-          patient_information.PRIMARY_ANES_TYPE_NM, placed at the entry to the operating room, else at the
-          start of anesthesia, else at the end of SURGERY_DATE or the discharge if that is earlier, as the
+          patient_information.PRIMARY_ANES_TYPE_NM, placed at the start of anesthesia, else at the entry to
+          the operating room, else at the end of SURGERY_DATE or the discharge if that is earlier, as the
           text_value says)"
   # An anesthesia is two codes, `ANESTHESIA//START` and `ANESTHESIA//END`, the spelling the MEDS
   # ETLs use for the two ends of an interval. A bare `//` would parse as a division, so these

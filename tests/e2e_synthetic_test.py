@@ -162,9 +162,9 @@ def test_birth_is_the_first_admission_minus_the_age_and_half_a_year(events: pl.D
 def test_surgery_events(events: pl.DataFrame):
     first = events.filter(pl.col("operation_id") == "L01").sort("time", "code")
     assert first.select("time", "code").rows() == [
+        # The anesthesia type belongs to the anesthetic: it sits at the start of anesthesia.
         (datetime(2020, 1, 2, 8, 50), "ANESTHESIA//START"),
-        # The anesthesia type is an event of the surgery itself, at its time, not at the start of anesthesia.
-        (datetime(2020, 1, 2, 9, 0), "ANESTHESIA_TYPE//General"),
+        (datetime(2020, 1, 2, 8, 50), "ANESTHESIA_TYPE//General"),
         (datetime(2020, 1, 2, 9, 0), "ASA//3"),
         (datetime(2020, 1, 2, 9, 0), "HEIGHT"),
         (datetime(2020, 1, 2, 9, 0), "OR_IN"),
@@ -185,6 +185,11 @@ def test_surgery_events(events: pl.DataFrame):
         pytest.approx(171.45, abs=1e-3)
     ]  # 5' 7.5
     assert "ANESTHESIA_TYPE//UNK" in second["code"].to_list() and "ASA//2" in second["code"].to_list()
+    # Without a start of anesthesia, the anesthesia type sits at the entry to the operating room, and says so.
+    assert second.filter(pl.col("code") == "ANESTHESIA_TYPE//UNK").select("time", "text_value").rows() == [
+        (datetime(2020, 1, 5, 14, 0), "OR_ENTRY")
+    ]
+    assert second.filter(pl.col("code") == "ANESTHESIA//START").height == 0
     # A missing ASA class is UNK, the organ-procurement surgery is class 6, and "9' .999" is no height.
     assert of(events, 2, "ASA")["code"].to_list() == ["ASA//UNK", "ASA//6"]
     assert of(events, 3, "HEIGHT").height == 0 and of(events, 3, "WEIGHT").height == 0
@@ -196,7 +201,7 @@ def test_surgery_events(events: pl.DataFrame):
 
 
 def test_a_surgery_without_an_operating_room_time_falls_back_to_anesthesia_or_its_date(events: pl.DataFrame):
-    surgery = "^(PRIMARY_PROCEDURE//|ASA//|PATIENT_CLASS//|ANESTHESIA_TYPE//|HEIGHT$|WEIGHT$)"
+    surgery = "^(PRIMARY_PROCEDURE//|ASA//|PATIENT_CLASS//|HEIGHT$|WEIGHT$)"
     # Subject 5: no operating-room time, but the start of anesthesia; subject 6: only the date, so the end
     # of that day; subject 4: only the date, but discharged earlier that day, so the discharge. Each event
     # says which time it took.
@@ -206,8 +211,11 @@ def test_a_surgery_without_an_operating_room_time_falls_back_to_anesthesia_or_it
         (4, datetime(2019, 12, 1, 16, 0), "SURGERY_DATE_AT_DISCHARGE"),
     ):
         rows = events.filter((pl.col("subject_id") == subject) & pl.col("code").str.contains(surgery))
-        assert rows.height == (4 if subject == 4 else 6)  # subject 4 has no height or weight
+        assert rows.height == (3 if subject == 4 else 5)  # subject 4 has no height or weight
         assert set(rows.select("time", "text_value").rows()) == {(time, note)}
+        # The anesthesia type takes the same time, but at the start of anesthesia it needs no note.
+        anesthesia = of(events, subject, "ANESTHESIA_TYPE//").select("time", "text_value").rows()
+        assert anesthesia == [(time, None if note == "ANESTHESIA_START" else note)]
         assert set(rows["operation_id"]) == {"L04" if subject != 4 else "L09"}
         # No operating-room events without operating-room times.
         assert of(events, subject, "OR_").height == 0

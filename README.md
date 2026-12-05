@@ -249,7 +249,7 @@ event.
 | `patient_information` `primary_procedure`           | `PRIMARY_PROCEDURE//{PRIMARY_PROCEDURE_NM}`                                                   | the surgery's time: `IN_OR_DTTM`, else `AN_START_DATETIME`, else 23:59:59 of `SURGERY_DATE` or the stay's discharge if that is earlier | `text_value` `ANESTHESIA_START`, `SURGERY_DATE_END_OF_DAY` or `SURGERY_DATE_AT_DISCHARGE` where a fallback is used | `LOG_ID`       |
 | `patient_information` `patient_class`               | `PATIENT_CLASS//{PATIENT_CLASS_NM}`                                                           | the surgery's time                                                                                                                     | as `primary_procedure`                                                                                             | `LOG_ID`       |
 | `patient_information` `asa`                         | `ASA//{ASA_RATING_C}` (the class as a whole number)                                           | the surgery's time                                                                                                                     | as `primary_procedure`                                                                                             | `LOG_ID`       |
-| `patient_information` `anesthesia_type`             | `ANESTHESIA_TYPE//{PRIMARY_ANES_TYPE_NM}`                                                     | the surgery's time                                                                                                                     | as `primary_procedure`                                                                                             | `LOG_ID`       |
+| `patient_information` `anesthesia_type`             | `ANESTHESIA_TYPE//{PRIMARY_ANES_TYPE_NM}`                                                     | `AN_START_DATETIME`, else `IN_OR_DTTM`, else as the surgery's time                                                                     | `text_value` `OR_ENTRY`, `SURGERY_DATE_END_OF_DAY` or `SURGERY_DATE_AT_DISCHARGE` where a fallback is used         | `LOG_ID`       |
 | `patient_information` `anesthesia_start`, `_end`    | `ANESTHESIA//START`, `ANESTHESIA//END`                                                        | `AN_START_DATETIME`, `AN_STOP_DATETIME`                                                                                                |                                                                                                                    | `LOG_ID`       |
 | `patient_information` `height`, `weight`            | `HEIGHT`, `WEIGHT`                                                                            | the surgery's time                                                                                                                     | centimetres (from feet and inches), kilograms (from ounces); `text_value` as `primary_procedure`                   | `LOG_ID`       |
 | `patient_labs` `lab`                                | `LAB//{Lab Code}//{Measurement Units}`                                                        | `Collection Datetime` (the specimen collection)                                                                                        | `Observation Value` as a number; as recorded in `text_value` if it is not a number                                 |                |
@@ -614,7 +614,7 @@ of memory in any one process; the output's `data/` takes about 770 MB.
     paper's surgery count: fewer than 20 `LOG_ID`s appear with more than one patient, and each of those rows
     gives its own events. No surgery names more than one stay.
 - **Surgeries without an operating-room time.** The events of a surgery itself (`PRIMARY_PROCEDURE//…`,
-    `PATIENT_CLASS//…`, `ASA//…`, `ANESTHESIA_TYPE//…`, `HEIGHT`, `WEIGHT`) sit at its entry to the operating
+    `PATIENT_CLASS//…`, `ASA//…`, `HEIGHT`, `WEIGHT`) sit at its entry to the operating
     room, `IN_OR_DTTM`. 6,558 rows of `patient_information`, 6,402 surgeries (about a tenth), have none. Most
     of them look like real procedures outside the main operating-room log rather than cancellations: about
     95 % have medication records. Their events sit at the start of anesthesia, `AN_START_DATETIME`, where the
@@ -628,10 +628,10 @@ of memory in any one process; the output's `data/` takes about 770 MB.
     timed by a fallback lies after the discharge of its stay; only fewer than 20 surgeries, whose recorded
     entry to the operating room follows their discharge by less than a day, have events after it. `OR_IN` and
     `OR_OUT` mark only the operating-room times the release has, and `ANESTHESIA//START` and
-    `ANESTHESIA//END` only its anesthesia times. `ANESTHESIA_TYPE//…` takes the surgery's time like the other
-    events of the surgery: 7,311 surgeries without an anesthesia start now have their anesthesia type
-    (64,357 events, from 57,046), and where a surgery has both times, the event sits at the entry to the
-    operating room, a median of a minute from the start of anesthesia.
+    `ANESTHESIA//END` only its anesthesia times. `ANESTHESIA_TYPE//…` belongs to the anesthetic, so it sits at the
+    start of anesthesia; a surgery without one has it at the entry to the operating room (`text_value`
+    `OR_ENTRY`), else at the capped end of `SURGERY_DATE` like the other events. So @GAINED@ surgeries without
+    an anesthesia start now have their anesthesia type (@TOTAL@ events, from 57,046).
 - **Patient class.** `PATIENT_CLASS//…` is `PATIENT_CLASS_NM`, recorded per surgery and never missing:
     `Inpatient Admission` (27,841 rows), `Hospital Outpatient Surgery` (23,844) and `Hospital Inpatient Surgery`
     (14,043). It sits at the surgery's time, as it can change during a stay: 1,599 of the 52,388 stays have
@@ -897,12 +897,12 @@ No release was published before 0.5.0, so this entry compares with builds of the
     administration codes grow from 26,138 to 34,637, as 1,099 of the 3,960 medications are given by more than
     one route. To map a new code to the old one, drop its fourth `//`-separated part (the parts are counted
     from `MEDICATION_ADMINISTRATION`); several new codes can map to one old code.
-- **Surgeries without an operating-room time** now have their `PRIMARY_PROCEDURE//…`, `ASA//…`,
-    `ANESTHESIA_TYPE//…`, `HEIGHT` and `WEIGHT` events, at the start of anesthesia or the end of
+- **Surgeries without an operating-room time** now have their `PRIMARY_PROCEDURE//…`, `ASA//…`, `HEIGHT`
+    and `WEIGHT` events, at the start of anesthesia or the end of
     `SURGERY_DATE`, capped at the stay's discharge, with a `text_value` that says so (`ANESTHESIA_START`,
     `SURGERY_DATE_END_OF_DAY`, `SURGERY_DATE_AT_DISCHARGE`). `PATIENT_CLASS//…` is a new code family, at the
-    same time. `ANESTHESIA_TYPE//…` moves from the start of anesthesia to the surgery's time (the entry to the
-    operating room where there is one), like the other events of the surgery.
+    same time. `ANESTHESIA_TYPE//…` stays at the start of anesthesia; surgeries without one now have it too,
+    at the entry to the operating room (`text_value` `OR_ENTRY`) or the capped end of `SURGERY_DATE`.
 - **Ids a spreadsheet rewrote in scientific notation are repaired** (see [Data notes](#data-notes)): 2
     fewer subjects, rows recovered, and `subject_id`s, and with them the splits, renumbered.
 - **New specs; opt-in billing codes and diagnosis history.** `MOVER_with_billing` adds `BILLING//…` and
