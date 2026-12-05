@@ -135,7 +135,7 @@ def _late_release(raw_dir: Path, root: Path) -> Path:
 def _build(input_dir: Path, output_dir: Path) -> pl.DataFrame:
     run_cli(
         "meds-extract-run",
-        "spec=MOVER",
+        "spec=MOVER_EMR_only",
         f"output_dir={output_dir}",
         "do_download=false",
         f"input_dir={input_dir}",

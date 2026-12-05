@@ -12,6 +12,7 @@ import yaml
 from conftest import RAW_VERSION
 from MEDS_extract.config import MessyConfig
 
+from MOVER_MEDS import flowsheets as fs
 from MOVER_MEDS.pre_MEDS import (
     COMPARED_AS_RECORDED,
     NAME_TABLES,
@@ -41,12 +42,14 @@ def test_registered_spec_loads():
     assert config.dataset_name == SPEC
     assert _raw()["sources"]["dataset_version"] == RAW_VERSION
     # The raw tables of the release the spec turns into events: the cohort table and exactly the ones
-    # whose rows outside the cohort the pre-stage counts.
-    assert set(config.table_prefixes) == set(MRN_COLUMNS)
+    # whose rows outside the cohort the pre-stage counts, and the flowsheet table the flowsheet pre-stage
+    # writes.
+    assert set(config.table_prefixes) == set(MRN_COLUMNS) | {fs.TABLE}
 
 
 def test_the_download_source(monkeypatch):
-    """One source: the EPIC EMR archive from MOVER's server, its EMR folder unpacked, Basic credentials."""
+    """One source: the EPIC EMR archive from MOVER's server, its EMR folder unpacked, and the flowsheet
+    archive, kept packed, with Basic credentials."""
     from MEDS_extract.download import sources_from_spec
     from omegaconf import OmegaConf
 
@@ -55,8 +58,11 @@ def test_the_download_source(monkeypatch):
     spec = OmegaConf.to_container(OmegaConf.create({"sources": _raw()["sources"]}), resolve=True)
     (source,) = sources_from_spec(spec)
     with source:
-        (archive,) = source.files
+        (archive, flowsheets) = source.files
         assert archive.source_path == "https://mover-download.ics.uci.edu/EPIC_EMR.tar.gz"
+        assert flowsheets.source_path == f"https://mover-download.ics.uci.edu/{fs.ARCHIVE_NAME}"
+        assert (flowsheets.rel_path, flowsheets.unarchive) == (fs.ARCHIVE_NAME, None)
+        assert flowsheets.sha256 == "0fb69399f81ce7e45ef244485fee3f596e1151c3a40541676543700db16d1e68"
         assert (archive.unarchive, archive.archive_subdir, archive.cleanup_archive) == (
             "tar.gz",
             "EPIC_EMR/EMR",
@@ -68,7 +74,7 @@ def test_the_download_source(monkeypatch):
 
 def test_the_pre_stage_and_its_side_tables_are_wired():
     raw = _raw()
-    assert raw["etl"]["pre_stages"] == [STAGE_NAME]
+    assert raw["etl"]["pre_stages"] == [STAGE_NAME, fs.STAGE_NAME]
     joined = {
         target
         for table, blocks in raw.items()
@@ -117,10 +123,12 @@ def test_the_pre_stage_checks_every_raw_column_the_spec_compares_with_a_fixed_te
     """A raw column compared with a fixed text must be free of blanks around its values: the pre-stage
     checks exactly those columns (`COMPARED_AS_RECORDED`). Helper columns (`$_name`) are already stripped."""
     compared = re.compile(r"""\$`?([A-Za-z][\w ]*?)`?(?:::str)?(?: \?\? "[^"]*"\))? *[!=]= *["']""")
+    # The flowsheet table is the flowsheet pre-stage's output, whose values that stage has stripped.
     found = {
         table: columns
         for table, blocks in _raw().items()
-        if table not in NOT_TABLES and (columns := {c for s in _strings(blocks) for c in compared.findall(s)})
+        if table not in NOT_TABLES | {fs.TABLE}
+        and (columns := {c for s in _strings(blocks) for c in compared.findall(s)})
     }
     assert found == {table: {column} for table, column in COMPARED_AS_RECORDED.items()}
     # The pattern sees a comparison in each spelling the spec could use.
@@ -205,8 +213,12 @@ def test_no_event_time_is_a_bare_date_column():
     assert cols["_p_end"] == "set_time($p_t, 23:59:59)" and cols["_r_end"] == "set_time($r_t, 23:59:59)"
     info = raw["patient_information"]
     readers = {name for name, block in info.items() if "surgery_date_t" in str(block)}
-    assert readers == {"_table"}  # only through `surgery_t`, where it is the last fallback, at 23:59:59
-    assert info["_table"]["cols"]["surgery_t"].endswith("?? set_time($surgery_date_t, 23:59:59)")
-    assert [s for s in _strings(info["_table"]["cols"]) if "$surgery_date_t" in s] == [
-        info["_table"]["cols"]["surgery_t"]
-    ]
+    # Only through `surgery_t`, where it is the last fallback: at 23:59:59, or the discharge if earlier.
+    assert readers == {"_table"}
+    cols = info["_table"]["cols"]
+    assert [s for s in _strings(cols) if "$surgery_date_t" in s] == [cols["_surgery_date_end"]]
+    assert cols["_surgery_date_end"] == "set_time($surgery_date_t, 23:59:59)"
+    assert cols["_capped_at_discharge"] == "($stay_disch_t < $_surgery_date_end) ?? false"
+    assert cols["_surgery_date_t"] == "$stay_disch_t if $_capped_at_discharge else $_surgery_date_end"
+    assert cols["surgery_t"].endswith("?? $_surgery_date_t")
+    assert [s for s in _strings(cols) if "$_surgery_date_t" in s] == [cols["surgery_t"]]
