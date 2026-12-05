@@ -2,11 +2,12 @@
 
 `MOVER_with_billing` is a copy of the default spec, written by `scripts/write_opt_in_specs.py`, with its own
 blocks for the two tables after it (`test_opt_in_specs.py` checks that the copy is up to date). These tests
-check that it changes nothing but the dataset name and the pre-stage option, then run `meds-extract-run spec=MOVER_with_billing`
-over the synthetic release of `conftest.py` (without the suMEDS enrichment) and check that the two tables'
-events sit at the end of each patient's hospital record, never without a time, under their own prefixes;
-that a CPT code gets no description and no revenue-centre name; and that every other event and code is
-exactly what the default spec builds from the same input.
+check that it changes nothing but the dataset name, the pre-stage option and the post-stage
+`mover_time_at_last_event`, then run `meds-extract-run spec=MOVER_with_billing` over the synthetic release of
+`conftest.py` (without the suMEDS enrichment) and check that the two tables' events sit at each subject's
+last event of any other kind, never without a time, under their own prefixes; that a CPT code gets no
+description and no revenue-centre name; and that every other event and code is exactly what the default spec
+builds from the same input.
 """
 
 import shutil
@@ -20,6 +21,7 @@ from conftest import ORPHAN, P
 from MEDS_extract.config import MessyConfig
 from sumeds.testing import dataset_metadata, read_codes, run_cli
 
+from MOVER_MEDS.last_event import STAGE_NAME as LAST_EVENT_STAGE
 from MOVER_MEDS.pre_MEDS import BILLING_NAME_TABLES, BILLING_TABLES, STAGE_NAME, write_side_tables
 
 SPEC, DEFAULT_SPEC = "MOVER_with_billing", "MOVER"
@@ -29,13 +31,12 @@ NOT_TABLES = {"etl", "sources", "_defaults"}
 #: The code prefixes of the two tables, and the events that are not theirs.
 NEW_PREFIXES = ("BILLING//", "DIAGNOSIS_HISTORY//")
 NEW = pl.col("code").str.starts_with(NEW_PREFIXES[0]) | pl.col("code").str.starts_with(NEW_PREFIXES[1])
-#: The end of the hospital record, the last discharge, of the subjects with events of the two tables.
-RECORD_END = {
-    1: datetime(2020, 1, 9, 12, 30),
-    2: datetime(2021, 3, 9, 20, 0),  # the second of two stays
-    4: datetime(2019, 12, 1, 23, 59, 59),  # a same-day stay: the end of its surgery's date
-    9: datetime(2022, 9, 5, 15, 0),
-}
+
+
+def last_events(events: pl.DataFrame) -> dict[int, datetime]:
+    """Each subject's last event that is not of the two tables and not its birth."""
+    others = events.filter(~NEW & (pl.col("code") != "MEDS_BIRTH") & pl.col("time").is_not_null())
+    return dict(others.group_by("subject_id").agg(pl.col("time").max()).rows())
 
 
 def _raw(name: str) -> dict:
@@ -52,6 +53,7 @@ def test_the_spec_is_the_default_spec_plus_the_two_tables():
         **default["etl"],
         "dataset_name": SPEC,
         "pre_stages": [{STAGE_NAME: {"with_billing": True}}],
+        "post_stages": [LAST_EVENT_STAGE, *default["etl"]["post_stages"]],
     }
     config = MessyConfig.load(SPEC)
     assert config.dataset_name == SPEC
@@ -76,15 +78,15 @@ def test_the_two_tables_join_the_subjects_and_their_names():
             column,
             "MRN",
         )
-        assert subjects["cols"] == ["subject_id", "record_end"]
+        assert subjects["cols"] == ["subject_id"]
     assert {t for blocks in _own_blocks().values() for t in blocks["_table"]["joins"]} == {
         "subjects",
         *BILLING_NAME_TABLES,
     }
 
 
-def test_every_event_of_the_two_tables_sits_at_the_record_end_and_is_described():
-    """No static event (`time: null`), no raw time, no other time; every block describes its codes."""
+def test_every_event_of_the_two_tables_is_a_placeholder_and_is_described():
+    """No raw time: extracted without one, for `mover_time_at_last_event`; every block describes its codes."""
     blocks = {
         f"{table}/{name}": block
         for table, body in _own_blocks().items()
@@ -93,7 +95,7 @@ def test_every_event_of_the_two_tables_sits_at_the_record_end_and_is_described()
     }
     assert blocks
     for name, block in blocks.items():
-        assert block["time"] == "$record_end", name
+        assert block["time"] is None, name
         assert block["_metadata"]["_self"]["description"], name
         assert block["code"].startswith(('f"BILLING//', 'f"DIAGNOSIS_HISTORY//')), name
 
@@ -142,15 +144,17 @@ def test_the_events_of_the_two_tables(opt_in_output: Path):
         (1, "DIAGNOSIS_HISTORY//NAME//COVID-19"),
         (2, "BILLING//ICD10CM//W19.XXXA"),
         (4, "DIAGNOSIS_HISTORY//ICD//9CM//401.9"),
+        (7, "BILLING//ICD10CM//K35.80"),
+        (7, "DIAGNOSIS_HISTORY//ICD//9CM//401.9"),
         (9, "DIAGNOSIS_HISTORY//ICD//9CM//428.0"),
-    ]  # not: the patient without a record end (subject 7), the row without a code, ORPHAN
-    # Each at the end of the subject's hospital record: the subject's last HOSPITAL_DISCHARGE event, or for
-    # subject 4 the end of the date of a surgery on the day of the discharge.
-    assert {(s, t) for s, t in new.select("subject_id", "time").rows()} == set(RECORD_END.items())
-    discharges = events.filter(pl.col("code").str.starts_with("HOSPITAL_DISCHARGE//"))
-    last = dict(discharges.group_by("subject_id").agg(pl.col("time").max()).rows())
-    assert all(last[s] == t for s, t in RECORD_END.items() if s != 4)
-    assert last[4] < RECORD_END[4]
+    ]  # not: the row without a code, ORPHAN
+    # Each at its subject's last event of any other kind: for subject 7, whose stay has no discharge time
+    # (so no stay is emitted), the end of anesthesia of its surgery.
+    last = last_events(events)
+    assert {(s, t) for s, t in new.select("subject_id", "time").rows()} == {
+        (s, last[s]) for s in (1, 2, 4, 7, 9)
+    }
+    assert last[7] == datetime(2022, 8, 1, 10, 10)
     # No value, no surgery, never visit diagnoses' codes.
     assert new["text_value"].null_count() == new["numeric_value"].null_count() == new.height
     assert new["operation_id"].null_count() == new.height
@@ -158,7 +162,7 @@ def test_the_events_of_the_two_tables(opt_in_output: Path):
     assert events.filter(pl.col("code").str.starts_with("DIAGNOSIS//") & history).is_empty()
 
 
-def test_no_event_of_the_two_tables_is_static_or_after_the_record_end(opt_in_output: Path):
+def test_no_event_of_the_two_tables_is_static_and_none_follows_them(opt_in_output: Path):
     events = _events(opt_in_output)
     new = events.filter(NEW)
     assert new["time"].null_count() == 0
@@ -167,9 +171,18 @@ def test_no_event_of_the_two_tables_is_static_or_after_the_record_end(opt_in_out
         "patient_history/diagnosis_history_icd9",
         "patient_history/diagnosis_history_name",
     }
-    assert new.filter(
-        pl.col("time") > pl.col("subject_id").replace_strict(RECORD_END, default=None)
+    placed = dict(new.group_by("subject_id").agg(pl.col("time").max()).rows())
+    assert dict(new.group_by("subject_id").agg(pl.col("time").min()).rows()) == placed  # one time each
+    assert events.filter(
+        pl.col("time") > pl.col("subject_id").replace_strict(placed, default=None)
     ).is_empty()
+    # The shards stay sorted by subject and time, the placed events last at their time.
+    for fp in sorted((opt_in_output / "data").rglob("*.parquet")):
+        shard = pl.read_parquet(fp)
+        assert shard.equals(shard.sort("subject_id", "time", maintain_order=True))
+        # After a subject's first placed event, all its events are placed ones.
+        seen = NEW.cast(pl.Int8).cum_max().over("subject_id").cast(pl.Boolean)
+        assert shard.filter(seen & ~NEW).is_empty()
 
 
 def test_code_metadata_of_the_two_tables(opt_in_output: Path):
@@ -266,21 +279,9 @@ def test_the_side_tables_of_the_two_tables(raw_dir: Path, tmp_path: Path):
     ]
     subjects = pl.read_parquet(tmp_path / "stage" / "subjects.parquet")
     assert subjects.height == len(P)  # no spelling of their own in the synthetic release
-    ends = dict(subjects.select("MRN", "record_end").rows())
-    assert ends[P[0]] == RECORD_END[1] and ends[P[1]] == RECORD_END[2] and ends[P[3]] == RECORD_END[4]
-    assert ends[P[6]] is None  # an admission without a discharge time
-    assert ORPHAN not in ends
-
-
-def test_the_rows_without_a_record_end_are_counted(raw_dir: Path, tmp_path: Path, caplog):
-    with caplog.at_level("INFO", logger="MOVER_MEDS.pre_MEDS"):
-        write_side_tables(raw_dir, tmp_path / "stage", with_billing=True)
-    lines = [r.getMessage() for r in caplog.records]
-    for table in BILLING_TABLES:
-        assert (
-            f"Rows of {table} whose patient has no record end (no usable last discharge; not converted): "
-            "{'rows_without_record_end': 'fewer than 20', 'patients_without_record_end': 'fewer than 20'}"
-        ) in lines
+    assert ORPHAN not in subjects["MRN"].to_list()
+    # The times of these events come from the built cohort, not from the pre-stage.
+    assert "record_end" not in subjects.columns
 
 
 def test_a_spelling_in_scientific_notation_of_the_two_tables_is_repaired(raw_dir: Path, tmp_path: Path):
@@ -303,6 +304,5 @@ def test_a_spelling_in_scientific_notation_of_the_two_tables_is_repaired(raw_dir
     by_spelling = {r["MRN"]: r for r in subjects.to_dicts()}
     assert by_spelling[spelled]["repaired_MRN"] == patient
     assert by_spelling[spelled]["subject_id"] == by_spelling[patient]["subject_id"]
-    assert by_spelling[spelled]["record_end"] == by_spelling[patient]["record_end"] is not None
     write_side_tables(release, tmp_path / "default")
     assert spelled not in pl.read_parquet(tmp_path / "default" / "subjects.parquet")["MRN"].to_list()

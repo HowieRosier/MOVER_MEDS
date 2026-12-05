@@ -131,7 +131,7 @@ _CODING_ROWS = [
     (P[0], "21", "Charge CPT Code", "#NAME?", None, "J9999"),
     # P[1]: two stays; an external cause.
     (P[1], "5", "External Cause of Injury Primary Code Set", "Unspecified fall, initial encounter", "ICD-10-CM", "W19.XXXA"),
-    # P[6]: a stay without a discharge time, so no record end: not converted.
+    # P[6]: a stay without a discharge time (no stay is emitted): at the last event of its surgery.
     (P[6], "3", "Final Diagnosis Primary Code Set", "Acute appendicitis", "ICD-10-CM", "K35.80"),
     # A row cut short (no code) and a patient who is not in patient_information: not converted.
     (P[7], "3", "Final Di", None, None, None),
@@ -150,7 +150,8 @@ _HISTORY_ROWS = [
     # P[3]: a stay whose surgery has no times; P[8]: a plain stay, the code under a third name.
     (P[3], "401.9", "Hypertension"),
     (P[8], "428.0", "Congestive heart failure"),
-    # Not converted: no record end; a patient who is not in patient_information.
+    # P[6]: no stay is emitted, the code sits at the surgery's last event; a patient who is not in
+    # patient_information: not converted.
     (P[6], "401.9", "Hypertension"),
     (ORPHAN, "250.00", "Diabetes"),
 ]  # fmt: skip

@@ -387,27 +387,30 @@ default spec unchanged, adds the events below, and names the dataset `MOVER_with
 `metadata/dataset.json`. Build it into its own output directory.
 
 > [!WARNING]
-> Every event of the two tables sits at the **end of the patient's hospital record** (the last discharge),
-> never before it and never without a time. A prediction made before then does not see them; one made at or after it sees
-> all of them, including the codes of the stays it may be predicting. Use them to define phenotypes,
-> cohorts and labels, not as features at earlier times. A code is the patient's, not a stay's: of the
-> patients with several stays, nothing says which stay a code belongs to.
+> Every event of the two tables sits at the **subject's last event** of any other kind in the build (lab,
+> medication, measurement, discharge, ...), never without a time, and no event of the subject follows it. A
+> prediction made before then does not see them; one made at that time sees all of them, including the
+> codes of the stays it may be predicting. Use them to define phenotypes, cohorts and labels, not as
+> features at earlier times. A code is the patient's, not a stay's: of the patients with several stays,
+> nothing says which stay a code belongs to.
 
-| Table and block                            | Code                                                                                             | Time                                                    |
-| ------------------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------------------------------------- |
-| `patient_coding` `billing_code`            | `BILLING//ICD10CM//{REF_BILL_CODE}`, `BILLING//ICD10PCS//…`, `BILLING//CPT_HCPCS//…` (see below) | the end of the patient's hospital record (`record_end`) |
-| `patient_history` `diagnosis_history_icd9` | `DIAGNOSIS_HISTORY//ICD//9CM//{diagnosis_code}` (rows with a code)                               | the end of the patient's hospital record (`record_end`) |
-| `patient_history` `diagnosis_history_name` | `DIAGNOSIS_HISTORY//NAME//{dx_name}` (rows without a code)                                       | the end of the patient's hospital record (`record_end`) |
+| Table and block                            | Code                                                                                             | Time                     |
+| ------------------------------------------ | ------------------------------------------------------------------------------------------------ | ------------------------ |
+| `patient_coding` `billing_code`            | `BILLING//ICD10CM//{REF_BILL_CODE}`, `BILLING//ICD10PCS//…`, `BILLING//CPT_HCPCS//…` (see below) | the subject's last event |
+| `patient_history` `diagnosis_history_icd9` | `DIAGNOSIS_HISTORY//ICD//9CM//{diagnosis_code}` (rows with a code)                               | the subject's last event |
+| `patient_history` `diagnosis_history_name` | `DIAGNOSIS_HISTORY//NAME//{dx_name}` (rows without a code)                                       | the subject's last event |
 
-- **The end of the hospital record.** The pre-stage writes it into the `subjects` side table as
-    `record_end`: the latest discharge of a stay the spec emits (both ends by the release date, the admission
-    no later than the discharge), or the last event of a surgery where that is later (a surgery without an
-    operating-room or anesthesia time sits at 23:59:59 of its date, which can follow a discharge that day).
-    It is missing when an admission or discharge time of the patient lies after the last discharge, a later
-    stay without a usable discharge, and then the patient's rows of the two tables are left out, as are the
-    rows of patients outside the cohort. The pre-stage logs both counts. These events have their own prefixes, so they
-    are never confused with the visit diagnoses (`DIAGNOSIS//…`), which sit at the discharge of their own
-    stay.
+- **The subject's last event.** The spec extracts the events of the two tables without a time, as
+    placeholders. Its first post-stage, `mover_time_at_last_event`
+    ([`last_event.py`](src/MOVER_MEDS/last_event.py)), runs on the finished cohort and gives each of them the
+    time of the subject's latest event of any other kind but `MEDS_BIRTH` (an estimate), then sorts the shard
+    again, these events last at their time. As it reads the built data, the time includes every table the
+    spec converts, the flowsheet measurements and the outpatient labs and medications after a stay among
+    them, and stays right if a later version adds tables. A subject with no other timed event keeps none of
+    these events (the stage logs how many); rows of patients outside the cohort are left out, and the
+    pre-stage logs them. Do not skip the post-stage (`skip_stages=[mover_time_at_last_event]`): the events
+    would stay static, visible at every time. These events have their own prefixes, so they are never
+    confused with the visit diagnoses (`DIAGNOSIS//…`), which sit at the discharge of their own stay.
 - **Code sets.** `REF_BILL_CODE_SET_NAME` `ICD-10-CM` (final diagnoses and external causes of injury) gives
     `ICD10CM`, and `ICD-10-PCS` `ICD10PCS`. The four CPT sources (inpatient, charge, coding and combined CPT
     codes) name no code set; their codes are CPT-4 and HCPCS Level II codes and give `CPT_HCPCS`. Another
@@ -426,31 +429,7 @@ default spec unchanged, adds the events below, and names the dataset `MOVER_with
     dropped. They are long-tailed: on the full release 14,648 of the 24,965 names belong to one subject
     each, and the 719 names of 20 or more subjects hold 43 % of these events. Filter rare codes before use.
 
-On the full release, `MOVER_with_billing` adds 1,499,727 events of 39,617 subjects, with 59,233 codes, and
-leaves every event, code and split of the default build as it is. Every added event sits at a time the
-subject already has an event at, so the number of distinct (subject, time) pairs does not change. For 1,021
-subjects the end of the record is a surgery's last event, after the last discharge on the same day; for the
-others it is the last discharge.
-
-| Code family                      | Events  | Subjects | Codes  |
-| -------------------------------- | ------- | -------- | ------ |
-| `BILLING//ICD10CM//…`            | 545,392 | 37,382   | 14,656 |
-| `BILLING//ICD10PCS//…`           | 136,767 | 24,541   | 10,025 |
-| `BILLING//CPT_HCPCS//…`          | 443,710 | 21,739   | 3,673  |
-| `DIAGNOSIS_HISTORY//ICD//9CM//…` | 275,973 | 36,157   | 5,914  |
-| `DIAGNOSIS_HISTORY//NAME//…`     | 97,885  | 27,985   | 24,965 |
-
-The 2,033,948 rows of `patient_coding` give 1,125,869 events: 39 % of the rows are exact repeats, 139,626
-rows of 5,021 patients outside the cohort are left out, and so are 962 rows of the fewer than 20 subjects
-without an end of record; 346 rows are kept by repairing an MRN a spreadsheet wrote in scientific notation
-(see [Data notes](#data-notes)). Of the 970,741 rows of `patient_history`, 59,693 rows of 4,872 patients
-outside the cohort and 316 rows of subjects without an end of record are left out. suMEDS names the
-vocabulary codes and adds their ancestors: all but 136 of the ICD-10-CM codes, all but 13 of the ICD-10-PCS
-codes and all but 79 of the history's ICD-9-CM codes get ancestors.
-
-The end of the hospital record is not always the end of the record: 7,155 subjects have a lab result, a
-medication administration, a line placement or a procedure event more than a day after it (outpatient
-care). Nothing in the two tables says whether a code describes such later care.
+TBD_BILLING_COUNTS
 
 ## Flowsheet measurements (opt-in)
 

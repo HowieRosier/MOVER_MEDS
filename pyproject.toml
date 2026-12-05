@@ -80,6 +80,9 @@ mover_side_tables = "MOVER_MEDS.pre_MEDS:main"
 # The opt-in pre-stage that streams the flowsheet archive into compact parquet shards
 # (MOVER_MEDS.flowsheets; README, "Flowsheet measurements (opt-in)").
 mover_flowsheets = "MOVER_MEDS.flowsheets:main"
+# The opt-in post-stage that places the events of the billing tables at each subject's last event, once
+# the cohort is built (MOVER_MEDS.last_event; README, "Billing codes and diagnosis history (opt-in)").
+mover_time_at_last_event = "MOVER_MEDS.last_event:main"
 
 # The spec and the rules are not Python files, so they must be listed, or installed wheels lack them.
 [tool.setuptools.package-data]

@@ -16,6 +16,7 @@ import yaml
 from MEDS_extract.config import MessyConfig
 
 from MOVER_MEDS import flowsheets as fs
+from MOVER_MEDS.last_event import STAGE_NAME as LAST_EVENT_STAGE
 from MOVER_MEDS.pre_MEDS import BILLING_TABLES
 from MOVER_MEDS.pre_MEDS import STAGE_NAME as SIDE_TABLES_STAGE
 
@@ -73,7 +74,10 @@ def test_the_full_spec_is_the_default_spec_with_both_parts():
     assert full["sources"] == flowsheets["sources"]
     assert full["etl"].pop("pre_stages") == [{SIDE_TABLES_STAGE: {"with_billing": True}}, fs.STAGE_NAME]
     assert full["etl"].pop("dataset_name") == "MOVER_full"
-    assert full["etl"] == {k: v for k, v in default["etl"].items() if k not in ("pre_stages", "dataset_name")}
+    assert full["etl"].pop("post_stages") == [LAST_EVENT_STAGE, *default["etl"]["post_stages"]]
+    assert full["etl"] == {
+        k: v for k, v in default["etl"].items() if k not in ("pre_stages", "post_stages", "dataset_name")
+    }
     assert (
         set(MessyConfig.load("MOVER_full").table_prefixes)
         == set(MessyConfig.load("MOVER").table_prefixes) | added
