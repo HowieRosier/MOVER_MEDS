@@ -164,8 +164,9 @@ def test_every_time_the_spec_parses_is_missing_after_the_release_date():
 def test_no_event_time_is_a_bare_date_column():
     """A raw date without a time of day must not become an event time as it is (it would sit at 00:00).
 
-    The raw columns that hold dates are the three order dates of `patient_medications` (always) and the
-    LDA instants (when recorded at exactly 00:00); the spec moves all of them to 23:59:59 of their day.
+    The raw columns that hold dates are the three order dates of `patient_medications` (always),
+    `SURGERY_DATE` of `patient_information` (always) and the LDA instants (when recorded at exactly 00:00);
+    the spec moves all of them to 23:59:59 of their day.
     """
     raw = _raw()
     meds = raw["patient_medications"]
@@ -182,3 +183,10 @@ def test_no_event_time_is_a_bare_date_column():
     cols = lda["_table"]["cols"]
     assert "$_p_end" in cols["placement_t"] and "$_r_end" in cols["removal_t"]
     assert cols["_p_end"] == "set_time($p_t, 23:59:59)" and cols["_r_end"] == "set_time($r_t, 23:59:59)"
+    info = raw["patient_information"]
+    readers = {name for name, block in info.items() if "surgery_date_t" in str(block)}
+    assert readers == {"_table"}  # only through `surgery_t`, where it is the last fallback, at 23:59:59
+    assert info["_table"]["cols"]["surgery_t"].endswith("?? set_time($surgery_date_t, 23:59:59)")
+    assert [s for s in _strings(info["_table"]["cols"]) if "$surgery_date_t" in s] == [
+        info["_table"]["cols"]["surgery_t"]
+    ]

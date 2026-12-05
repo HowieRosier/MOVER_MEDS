@@ -110,6 +110,7 @@ TIME_COLUMNS = {
             "OUT_OR_DTTM",
             "AN_START_DATETIME",
             "AN_STOP_DATETIME",
+            "SURGERY_DATE",
         ],
         STAY_TIME_FORMAT,
     ),

@@ -94,12 +94,15 @@ def test_the_subjects_are_the_patients_of_patient_information(events: pl.DataFra
     # Every subject of the splits has events (and the reverse).
     splits = pl.read_parquet(meds_output / "metadata" / "subject_splits.parquet")
     assert sorted(splits["subject_id"]) == sorted(events["subject_id"].unique())
-    # P[3] (subject 4): a stay without surgery times, a missing sex, a lab result without a unit.
+    # P[3] (subject 4): a stay whose surgery has only a date, a missing sex, a lab result without a unit.
     assert sorted(events.filter(pl.col("subject_id") == 4)["code"]) == [
+        "ASA//2",
         "HOSPITAL_ADMISSION",
         "HOSPITAL_DISCHARGE//Home Routine",
         "ICU_ADMISSION_FLAG//No",
         "LAB//718-7//UNK",
+        "PATIENT_CLASS//Hospital Outpatient Surgery",
+        "PRIMARY_PROCEDURE//HERNIA",
         "SEX//UNK",
     ]
 
@@ -162,6 +165,7 @@ def test_surgery_events(events: pl.DataFrame):
         (datetime(2020, 1, 2, 9, 0), "ASA//3"),
         (datetime(2020, 1, 2, 9, 0), "HEIGHT"),
         (datetime(2020, 1, 2, 9, 0), "OR_IN"),
+        (datetime(2020, 1, 2, 9, 0), "PATIENT_CLASS//Inpatient Admission"),
         (datetime(2020, 1, 2, 9, 0), "PRIMARY_PROCEDURE//CABG"),
         (datetime(2020, 1, 2, 9, 0), "WEIGHT"),
         (datetime(2020, 1, 2, 13, 0), "OR_OUT"),
@@ -181,6 +185,33 @@ def test_surgery_events(events: pl.DataFrame):
     # A missing ASA class is UNK, the organ-procurement surgery is class 6, and "9' .999" is no height.
     assert of(events, 2, "ASA")["code"].to_list() == ["ASA//UNK", "ASA//6"]
     assert of(events, 3, "HEIGHT").height == 0 and of(events, 3, "WEIGHT").height == 0
+    # Timed by the entry to the operating room: no text_value.
+    assert (
+        first.filter(pl.col("code") != "POSTOP_COMPLICATION//Other")["text_value"].null_count()
+        == first.height - 1
+    )
+
+
+def test_a_surgery_without_an_operating_room_time_falls_back_to_anesthesia_or_its_date(events: pl.DataFrame):
+    surgery = "^(PRIMARY_PROCEDURE//|ASA//|PATIENT_CLASS//|HEIGHT$|WEIGHT$)"
+    # Subject 5: no operating-room time, but the start of anesthesia; subject 4 and 6: only the date, so
+    # the end of that day. Each event says which time it took.
+    for subject, time, note in (
+        (5, datetime(2022, 5, 6, 10, 0), "ANESTHESIA_START"),
+        (6, datetime(2022, 5, 6, 23, 59, 59), "SURGERY_DATE_END_OF_DAY"),
+        (4, datetime(2019, 12, 1, 23, 59, 59), "SURGERY_DATE_END_OF_DAY"),
+    ):
+        rows = events.filter((pl.col("subject_id") == subject) & pl.col("code").str.contains(surgery))
+        assert rows.height == (3 if subject == 4 else 5)  # subject 4 has no height or weight
+        assert set(rows.select("time", "text_value").rows()) == {(time, note)}
+        assert set(rows["operation_id"]) == {"L04" if subject != 4 else "L09"}
+        # No operating-room events without operating-room times.
+        assert of(events, subject, "OR_").height == 0
+    # The operating-room events never take a fallback time; the patient class is stripped.
+    assert of(events, 3, "PATIENT_CLASS")["code"].to_list() == [
+        "PATIENT_CLASS//Inpatient Admission",
+        "PATIENT_CLASS//Hospital Inpatient Surgery",
+    ]
 
 
 def test_categorical_values_are_stripped_and_blank_is_unk(events: pl.DataFrame):
@@ -207,11 +238,10 @@ def test_a_surgery_id_on_the_rows_of_two_patients_gives_each_row_its_events(even
     for subject, age in ((5, 40.0), (6, 41.0)):
         assert of(events, subject, "HOSPITAL_ADMISSION")["time"].to_list() == [datetime(2022, 5, 6, 9, 0)]
         assert births[subject] == datetime(2022, 5, 6, 9, 0) - (age + 0.5) * YEAR
-        # No operating-room times on these rows: no surgery event.
-        assert (
-            events.filter((pl.col("subject_id") == subject) & pl.col("operation_id").is_not_null()).height
-            == 0
-        )
+        # Each row's surgery events are its own patient's, at that row's time.
+        assert of(events, subject, "PRIMARY_PROCEDURE//HERNIA")["operation_id"].to_list() == ["L04"]
+    assert of(events, 5, "ANESTHESIA//START")["time"].to_list() == [datetime(2022, 5, 6, 10, 0)]
+    assert of(events, 6, "ANESTHESIA").height == 0
 
 
 def test_a_date_without_a_time_of_day_sits_at_the_end_of_its_day(events: pl.DataFrame):
@@ -270,15 +300,19 @@ def test_labs(events: pl.DataFrame):
 
 def test_medication_administrations(events: pl.DataFrame):
     mar = of(events, 1, "MEDICATION_ADMINISTRATION//").select("time", "code", "numeric_value").rows()
+    # The route sits before the unit, which stays the code's last part; it is stripped, UNK if missing.
     assert mar == [
         (
             datetime(2020, 1, 2, 8, 40),
-            "MEDICATION_ADMINISTRATION//100//Given//g",
+            "MEDICATION_ADMINISTRATION//100//Given//IntraVENOUS//g",
             2.0,
         ),  # also repeated under L02
-        (datetime(2020, 1, 2, 9, 0), "MEDICATION_ADMINISTRATION//200//New Bag//UNK", None),
-        (datetime(2020, 1, 2, 16, 40), "MEDICATION_ADMINISTRATION//100//Given//g", 2.0),
-        (datetime(2020, 1, 3, 8, 40), "MEDICATION_ADMINISTRATION//100//Given//mg", 2000.0),
+        (datetime(2020, 1, 2, 9, 0), "MEDICATION_ADMINISTRATION//200//New Bag//IntraVENOUS//UNK", None),
+        (datetime(2020, 1, 2, 16, 40), "MEDICATION_ADMINISTRATION//100//Given//IntraVENOUS//g", 2.0),
+        (datetime(2020, 1, 3, 8, 40), "MEDICATION_ADMINISTRATION//100//Given//Oral//mg", 2000.0),
+    ]
+    assert of(events, 8, "MEDICATION_ADMINISTRATION//")["code"].to_list() == [
+        "MEDICATION_ADMINISTRATION//200//Given//UNK//mg"
     ]
 
 
@@ -345,13 +379,19 @@ def test_code_metadata(meds_output: Path):
     # Units: the code's last part, stripped; in codes.parquet as recorded, in UCUM where suMEDS knows it.
     assert rows["LAB//2345-7//mg/dL"]["unit"] == "mg/dL"
     assert rows["LAB//718-7//UNK"]["unit"] is None
-    assert rows["MEDICATION_ADMINISTRATION//100//Given//g"]["unit"] == "g"
+    assert rows["MEDICATION_ADMINISTRATION//100//Given//IntraVENOUS//g"]["unit"] == "g"
+    assert rows["MEDICATION_ADMINISTRATION//100//Given//IntraVENOUS//g"]["description"].startswith(
+        "Medication administration record: CEFAZOLIN 2 G; action: Given; route: IntraVENOUS (MOVER"
+    )
+    assert rows["PATIENT_CLASS//Hospital Outpatient Surgery"]["description"].startswith(
+        "Patient class of the surgery: Hospital Outpatient Surgery (MOVER"
+    )
     assert (rows["HEIGHT"]["unit"], rows["WEIGHT"]["unit"]) == ("cm", "kg")
     assert rows["HOSPITAL_DISCHARGE//Expired"]["unit"] == "d"
     # A lab code names its LOINC code as a parent, and `sumeds_link_unit_siblings` gives codes that end in
     # a unit the code without it as a parent, with a row of its own.
     assert rows["LAB//2160-0//mg/dL"]["parent_codes"] == ["LOINC//2160-0", "LAB//2160-0"]
     assert rows["LAB//2160-0"]["unit"] is None and rows["LAB//2160-0"]["parent_codes"] == ["LOINC//2160-0"]
-    assert rows["MEDICATION_ADMINISTRATION//100//Given//mg"]["parent_codes"] == [
-        "MEDICATION_ADMINISTRATION//100//Given"
+    assert rows["MEDICATION_ADMINISTRATION//100//Given//Oral//mg"]["parent_codes"] == [
+        "MEDICATION_ADMINISTRATION//100//Given//Oral"
     ]
