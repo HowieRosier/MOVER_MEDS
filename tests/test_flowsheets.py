@@ -193,6 +193,27 @@ def test_rebuild_is_reused_unless_options_change(archive: Path, tmp_path: Path, 
     assert summary["items"]["by_reason_left_out"].get("rare") is None
 
 
+def test_an_interrupted_build_resumes(archive: Path, rows: pl.DataFrame, tmp_path: Path, monkeypatch):
+    """A failure after the first file keeps its buckets; the next build reads only the second file."""
+    real = fs.iter_members
+
+    def first_then_fail(source):
+        members = real(source)
+        yield next(members)
+        raise RuntimeError("interrupted")
+
+    out = tmp_path / "out"
+    monkeypatch.setattr(fs, "iter_members", first_then_fail)
+    with pytest.raises(RuntimeError, match="interrupted"):
+        fs.build(archive, out, OPTIONS)
+    assert [p.stem for p in (out / "_work" / "members").glob("*.json")] == ["flowsheet_part1.csv"]
+    monkeypatch.setattr(fs, "iter_members", real)
+    fs.build(archive, out, OPTIONS)
+    again = pl.read_parquet(sorted((out / fs.TABLE).glob("*.parquet")))
+    key = list(again.columns)
+    assert again.sort(key, nulls_last=True).equals(rows.sort(key, nulls_last=True))
+
+
 def test_missing_column_names_no_value(tmp_path: Path):
     folder = tmp_path / fs.FOLDER_NAME
     folder.mkdir()

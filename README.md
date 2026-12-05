@@ -16,8 +16,9 @@ Operating Room Vitals and Events Repository of the University of California, Irv
 into the [MEDS format](https://medical-event-data-standard.github.io/). MOVER holds the records of adult
 patients who had surgery at the UCI Medical Center. Its EPIC dataset, the part recorded in the EPIC EHR
 system, which the center used from 2017 to 2022, holds 39,685 patients and 64,354 surgeries
-([Samad et al. 2023](https://doi.org/10.1093/jamiaopen/ooad084)). MOVER's other EHR dataset (SIS), the
-EPIC patient measurements table and the waveforms are not converted. The package was built from the
+([Samad et al. 2023](https://doi.org/10.1093/jamiaopen/ooad084)). MOVER's other EHR dataset (SIS) and the
+waveforms are not converted; the EPIC flowsheet measurements are, by an opt-in spec (see
+[Flowsheet measurements (opt-in)](#flowsheet-measurements-opt-in)). The package was built from the
 [ETL_MEDS_Template](https://github.com/Medical-Event-Data-Standard/ETL_MEDS_Template) and uses the
 config-only layout of [MEDS-Extract](https://github.com/mmcdermott/MEDS_extract) with one small pre-stage,
 and [suMEDS](https://github.com/rvandewater/suMEDS) enriches its code metadata.
@@ -63,6 +64,10 @@ To also convert the billing codes and the diagnosis history (`patient_coding` an
 at the end of each patient's hospital record, run the opt-in spec `spec=MOVER_with_billing` instead of
 `spec=MOVER`, with the same options; read
 [Billing codes and diagnosis history (opt-in)](#billing-codes-and-diagnosis-history-opt-in) first.
+
+To also convert the flowsheet measurements (vital signs, anaesthesia-machine data, intake and output and
+more; 257 million events from the separate archive `Epic_flowsheets_cleaned.tar.gz`), run the opt-in spec
+`spec=MOVER_with_flowsheets`; read [Flowsheet measurements (opt-in)](#flowsheet-measurements-opt-in) first.
 
 To parallelize the stages, pass a runner file:
 
@@ -113,7 +118,8 @@ tar -xzf EPIC_EMR.tar.gz # writes EPIC_EMR/EMR/
 `MOVER_with_billing` reads them too (see
 [Billing codes and diagnosis history (opt-in)](#billing-codes-and-diagnosis-history-opt-in)). The tenth table of
 the EPIC dataset, patient measurements (vitals, intake and output, pain levels and more), is not in this
-archive and is not read.
+archive. The opt-in spec `MOVER_with_flowsheets` reads it from `Epic_flowsheets_cleaned.tar.gz` (see
+[Flowsheet measurements (opt-in)](#flowsheet-measurements-opt-in)).
 
 MOVER has no release numbers. The spec names this archive `EPIC_EMR-2024-01-20`, the date of the newest file
 and of the folders in it, and `metadata/dataset.json` records `dataset_version`
@@ -138,9 +144,12 @@ The ETL is one MESSY (MEDS-Extract Specification Syntax YAML) file,
 `pyproject.toml` registers the spec with MEDS-Extract's `MEDS_extract.pipelines` entry-point group under the
 name `MOVER`, which is what makes `spec=MOVER` work (and the opt-in spec,
 [`event_configs_with_billing.yaml`](src/MOVER_MEDS/event_configs_with_billing.yaml), under the name
-`MOVER_with_billing`); the suMEDS rules,
+`MOVER_with_billing`, and
+[`event_configs_with_flowsheets.yaml`](src/MOVER_MEDS/event_configs_with_flowsheets.yaml), under the name
+`MOVER_with_flowsheets`); the suMEDS rules,
 [`src/MOVER_MEDS/sumeds_rules.yaml`](src/MOVER_MEDS/sumeds_rules.yaml), under the same name in suMEDS's
-`sumeds.rules` group; and the pre-stage as the MEDS-Transforms stage `mover_side_tables`.
+`sumeds.rules` group; and the pre-stage as the MEDS-Transforms stage `mover_side_tables` (and the opt-in
+flowsheet pre-stage, [`flowsheets.py`](src/MOVER_MEDS/flowsheets.py), as `mover_flowsheets`).
 
 The pre-stage exists because MESSY cannot reduce a table over its own rows. Four things need such a
 reduction: the repair of the ids a spreadsheet rewrote in scientific notation (a spelling is matched against
@@ -412,6 +421,114 @@ The end of the hospital record is not always the end of the record: 7,155 subjec
 medication administration, a line placement or a procedure event more than a day after it (outpatient
 care). Nothing in the two tables says whether a code describes such later care.
 
+## Flowsheet measurements (opt-in)
+
+MOVER's flowsheets hold what the EMR tables lack: ward vital signs (SpO2, pulse, respiratory rate, blood
+pressure, temperature, pain), the minute-by-minute anaesthesia-machine data (ETCO2, FiO2, PEEP, airway
+pressures, tidal and minute volume, volatile agents, gas flows), arterial-line pressures, intake and output
+and more. They come in their own archive, `Epic_flowsheets_cleaned.tar.gz` (10.7 GB; 152 GB unpacked), not
+in `EPIC_EMR.tar.gz`, and they are ten times the size of the rest of the build, so the default spec leaves
+them out. The opt-in spec `MOVER_with_flowsheets` adds them:
+
+```bash
+ls /path/to/mover # EPIC_EMR/  Epic_flowsheets_cleaned.tar.gz
+meds-extract-run spec=MOVER_with_flowsheets do_download=false input_dir=/path/to/mover/EPIC_EMR/EMR \
+	output_dir=$MEDS_OUTPUT_DIR
+```
+
+It takes the same options as `spec=MOVER`, builds every event and code of the default spec unchanged, adds
+the `MEASUREMENT//…` events below, and names the dataset `MOVER_with_flowsheets` in `metadata/dataset.json`.
+Its second pre-stage, `mover_flowsheets` ([`src/MOVER_MEDS/flowsheets.py`](src/MOVER_MEDS/flowsheets.py)),
+reads the archive where it is, without unpacking it, or its unpacked `flowsheets_cleaned/` folder, which is
+faster. It looks in its option `archive`, then in `$MOVER_FLOWSHEETS`, then in `input_dir` and the three
+folders above it. `meds-extract-run` does not download the archive; MOVER's download server has it next to
+`EPIC_EMR.tar.gz`.
+
+**What the pre-stage does.** `Epic_flowsheets_cleaned` is MOVER's raw flowsheet export with 8 of its 27
+columns: an unnamed index, then `LOG_ID, MRN, FLO_NAME, FLO_DISPLAY_NAME, RECORD_TYPE, RECORDED_TIME, MEAS_VALUE, UNITS`. It has 1,440,918,933 rows in 19 files. Nothing in it was cleaned, and most of it is
+repetition: every row of a hospital stay is repeated under each surgery of the stay, and the files repeat
+each other's rows. The pre-stage streams the archive once and writes one row per distinct measurement, as
+parquet shards that the spec's `flowsheets` table reads (`mover_flowsheets/flowsheets/part-<n>.parquet`):
+
+1. It reads every column as text, strips names and values (about a third of the `FLO_NAME` values are
+    padded), and parses `RECORDED_TIME` (`%Y-%m-%d %H:%M:%S`). It does not read `RECORD_TYPE` (pre-, intra- or
+    post-operative, relative to the surgery the row is repeated under).
+2. It leaves out some items. An item is `FLO_NAME` (the template), `FLO_DISPLAY_NAME` and `UNITS`; of the
+    1,004 items, 553 are kept. The ones left out are:
+    - **outcomes**: the `Complication/Disposition` template (`OR COMPLICATIONS`, `Disposition`), which
+        records what happened after the surgery;
+    - **free text**: 37 items of `Observations`, comments and attestation comments;
+    - **computed summaries**: `Custom Formula Data` Min/Max Systolic/Diastolic, which EPIC computes from the
+        blood pressures that are converted anyway (238 million rows; the stage option
+        `keep_formula_summaries: true` keeps them);
+    - **rare items**: 408 items recorded for fewer than 100 surgeries (`min_surgeries`).
+3. It splits a blood pressure written `systolic/diastolic` (`120/80`) into its two parts. Only items whose
+    display name is a blood pressure are split (`BP`, `NIBP`, `Arterial Line BP (ART)`, `BP-ART A-line`), so a
+    train-of-four count such as `4/4` is not. A negative part is a placeholder and is dropped (472,530 parts).
+4. It deduplicates per patient, item, part, time and value. The repeats span the files, so the rows are
+    first hash-partitioned by patient into 64 buckets on disk (`n_buckets`), and each bucket is
+    deduplicated on its own. Memory is bounded by a bucket, not by the archive. Of the 1,286,563,387 rows of
+    the kept items, 256,997,122 (20 %) are distinct.
+5. It classifies the values. A number becomes the event's `numeric_value`. A text value recorded for at
+    least 20 patients (`min_value_patients`) is a category and goes into the code, unless it is a date or a
+    time of day (dates are shifted per patient). A rarer text is the event's `text_value` if it starts like a
+    number, a comparison, a date or a time (`20 G`, `<5`, `03/14/21`, `08:30`). Any other rare text is free
+    text and is dropped (21,746 values).
+
+The stage logs aggregate counts only. It writes them to `flowsheets_summary.json`, with per-item counts and
+the reason an item was left out in `flowsheet_items.parquet`, next to the shards. It reruns nothing when its
+output already holds the shards of the same archive and options; with the option `cache_dir` (or
+`$MOVER_FLOWSHEETS_CACHE`) the shards live outside the run's output directory, so that runs after the first
+do not stream the archive again. They can also be built once on their own:
+`python -m MOVER_MEDS.flowsheets Epic_flowsheets_cleaned.tar.gz $CACHE_DIR`. The thresholds are the stage's
+options in the spec's `etl.pre_stages` entry; to change them, run a copy of the spec by its path.
+
+| Table and block                     | Code                                                                            | Time            | Value                                                                           |
+| ----------------------------------- | ------------------------------------------------------------------------------- | --------------- | ------------------------------------------------------------------------------- |
+| `flowsheets` `measurement`          | `MEASUREMENT//{FLO_NAME}//{FLO_DISPLAY_NAME}//{UNITS}`                          | `RECORDED_TIME` | the number; a rare text that starts like a number, date or time in `text_value` |
+| `flowsheets` `measurement_part`     | `MEASUREMENT//{FLO_NAME}//{FLO_DISPLAY_NAME}//{SYSTOLIC or DIASTOLIC}//{UNITS}` | `RECORDED_TIME` | the part of the blood pressure                                                  |
+| `flowsheets` `measurement_category` | `MEASUREMENT//{FLO_NAME}//{FLO_DISPLAY_NAME}//{MEAS_VALUE}`                     | `RECORDED_TIME` |                                                                                 |
+
+- **Units.** `{UNITS}` is the recorded unit, or `UNK`. An item that EPIC stores without a unit gets the
+    unit it is known to be in as its code's `unit`, while the code keeps `UNK`, so that suMEDS can normalise
+    it: temperature in °F, weight in ounces (the median is about 2,660), height in inches, pulse and heart
+    rate in beats and respiratory rate in breaths per minute, the parts of a blood pressure in mmHg, and a
+    unit the display name gives (`MAP (mmHg)`, `Exhaled TV (ml)`). No value is converted.
+- **Values as recorded.** No implausible value is removed: a device heart rate of 0 and an FiO2 of 101
+    stay. Units are spelled as recorded (`ml` and `mL`, `cmH20` and `cmH2O`); `sumeds_link_unit_siblings`
+    links the spellings of one item through their common stem.
+- **Templates.** The same measurement under two templates is two codes: SpO2 under `Vital Signs` (ward
+    charting) and under `Devices Testing Template` (the anaesthesia machine, once a minute).
+- **No `operation_id`.** The release repeats a stay's rows under each of its surgeries, so a row's `LOG_ID`
+    says which surgeries the row was exported for, not which one it belongs to.
+- **Inside and outside the stays.** 98.1 % of the events lie within a hospital stay of the patient, mostly
+    the anaesthesia machine's minutes and the ward vitals. The other 1.9 % (4.9 million) lie before, between
+    or after the stays: clinic visits before a surgery and visits after it. They are few, but they lengthen
+    the records (see below). Rows of patients outside the cohort would have no `subject_id` and be left out;
+    on the full release there are none.
+
+On the full release, `MOVER_with_flowsheets` adds 256,975,376 events of 38,746 of the 39,683 subjects, with
+1,675 codes, to the 26.4 million of the default build:
+
+| Kind                                      | Events      |
+| ----------------------------------------- | ----------- |
+| numbers (`measurement`)                   | 229,865,572 |
+| blood-pressure parts (`measurement_part`) | 17,376,357  |
+| categories (`measurement_category`)       | 8,744,074   |
+| texts (`measurement`, `text_value`)       | 989,373     |
+
+The anaesthesia machine's `Devices Testing Template` holds 221 million of them (86 %), `Vital Signs` 20
+million and `CCP Vital Signs` 4.7 million. 144 items have categories, 1,198 codes in all. The flowsheets
+lengthen the subjects' records: the median time from a subject's first to last event (`MEDS_BIRTH` left out)
+rises from 4.4 to 31.0 days (the quartiles from 1.6 and 33.4 to 10.0 and 77.5 days), the share of subjects
+followed for more than 30 days from 26 % to 51 %, and for more than a year from 8.4 % to 9.0 %.
+
+**Run time, memory and disk.** On a laptop with 10 cores and 24 GB of memory, the pre-stage read the
+archive in 8 to 10 minutes and finished in 9 to 11 (two runs), with a peak memory footprint of 9.5 GB. Its
+buckets peak at about 2 GB on disk and are deleted at the end; the shards take 548 MB. The whole ETL took
+15 minutes from the archive and 6.5 minutes from shards already built (`cache_dir`), with at most 9.1 GB of
+memory in any one process; the output's `data/` takes 750 MB.
+
 ## Modelling choices and caveats
 
 - **Subjects are the patients of `patient_information`**, the table with one row per surgery that defines
@@ -593,6 +710,16 @@ values, a patient missing from `patient_information`; `tests/test_ids.py` adds i
     copy of the default spec plus its own blocks, runs both specs over the same input, and checks that the
     billing and history events sit at the end of the hospital record, never without a time, that CPT and HCPCS
     codes get no description, and that every other event and code is the default build's;
+- [`tests/test_flowsheets.py`](tests/test_flowsheets.py) runs the flowsheet pre-stage's doctests and runs it
+    over a synthetic archive with the layout and quirks of `Epic_flowsheets_cleaned.tar.gz` (a header with
+    padded names, CRLF line ends, padded values, `n/n` blood pressures with negative placeholders, rows
+    repeated under two surgeries of a stay and across files, outcome, free-text, computed and rare items, rare
+    free text, a date, a time that does not parse), from the archive and from its unpacked folder, and checks
+    the shards, the counts, the reuse of a finished build and that a read error names no value;
+- [`tests/test_with_flowsheets.py`](tests/test_with_flowsheets.py) checks that `MOVER_with_flowsheets` is an
+    up-to-date copy of the default spec plus its `flowsheets` block, runs it (with thresholds for a handful
+    of patients) and the default spec over the synthetic release and a synthetic archive, and checks the
+    measurement events, their units and descriptions, and that every other event is the default build's;
 - [`tests/test_release_date.py`](tests/test_release_date.py) adds made-up rows with times after the release
     date, in every time column, to the synthetic input, and checks that they time no event, that the rest of
     their rows and every other event stay as they were, and that the pre-stage counts them;

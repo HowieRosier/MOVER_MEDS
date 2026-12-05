@@ -843,11 +843,14 @@ def build(source: Path, out_dir: Path, options: Options, work_dir: Path | None =
         return json.loads((out_dir / SUMMARY_FILE).read_text())
     marker.unlink(missing_ok=True)
     work_dir = Path(work_dir) if work_dir else out_dir / "_work"
+    # The buckets of an interrupted run are resumed only by the same polars: a patient's bucket is a polars
+    # hash, which another version may compute differently.
+    state = {**fp, "polars": pl.__version__, "n_buckets": options.n_buckets}
     state_fp = work_dir / "fingerprint.json"
-    if state_fp.is_file() and json.loads(state_fp.read_text()) != fp:
+    if state_fp.is_file() and json.loads(state_fp.read_text()) != state:
         shutil.rmtree(work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
-    _write_json(state_fp, fp)
+    _write_json(state_fp, state)
 
     t0 = time.time()
     counts: dict[str, int] = {}
