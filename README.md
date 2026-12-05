@@ -849,20 +849,33 @@ This repository was generated from the
 Each release that changes the output (codes, columns, values) gets an entry here, newest first: what changed,
 from which version, and how to migrate (an old → new code mapping or regex).
 
-No release yet: the first will be the version `pyproject.toml` holds. Builds of the repository before that
-release changed as follows:
+### 0.5.0
 
+No release was published before 0.5.0, so this entry compares with builds of the repository at 0.4.0.
+
+- **The default spec converts the flowsheet measurements.** `spec=MOVER` now also reads
+    `Epic_flowsheets_cleaned.tar.gz` and adds TBD_MEAS_EVENTS `MEASUREMENT//…` events (see
+    [Flowsheet measurements](#flowsheet-measurements)): the build has about ten times the events, the
+    subjects' follow-up lengthens (median first-to-last event TBD_FOLLOWUP), the download is about 11.8 GB
+    instead of 1.1 GB, and the build takes longer and uses more memory (see [Usage](#usage)). Without the
+    archive the run stops; `spec=MOVER_EMR_only` builds the 0.4 content (with the other changes below).
 - **Medication administration codes name the route.** `MEDICATION_ADMINISTRATION//{MEDICATION_ID}//{MAR_ACTION_NM}//{DOSE_UNIT_NM}`
     is now `MEDICATION_ADMINISTRATION//{MEDICATION_ID}//{MAR_ACTION_NM}//{MED_ROUTE_NM}//{DOSE_UNIT_NM}`
     (`UNK` where the route is missing: 9,286 events on the full release, of 122 routes). The distinct
     administration codes grow from 26,138 to 34,637, as 1,099 of the 3,960 medications are given by more than
-    one route. To map a new code to the old one, drop its fourth `//`-separated
-    part (the parts are counted from `MEDICATION_ADMINISTRATION`); several new codes can map to one old code.
-- **Surgeries without an operating-room time** now have their `PRIMARY_PROCEDURE//…`, `ASA//…`, `HEIGHT`
-    and `WEIGHT` events, at the start of anesthesia or the end of `SURGERY_DATE`, with a `text_value` that
-    says so. `PATIENT_CLASS//…` is a new code family, at the same time.
+    one route. To map a new code to the old one, drop its fourth `//`-separated part (the parts are counted
+    from `MEDICATION_ADMINISTRATION`); several new codes can map to one old code.
+- **Surgeries without an operating-room time** now have their `PRIMARY_PROCEDURE//…`, `ASA//…`,
+    `ANESTHESIA_TYPE//…`, `HEIGHT` and `WEIGHT` events, at the start of anesthesia or the end of
+    `SURGERY_DATE`, capped at the stay's discharge, with a `text_value` that says so (`ANESTHESIA_START`,
+    `SURGERY_DATE_END_OF_DAY`, `SURGERY_DATE_AT_DISCHARGE`). `PATIENT_CLASS//…` is a new code family, at the
+    same time. `ANESTHESIA_TYPE//…` moves from the start of anesthesia to the surgery's time (the entry to the
+    operating room where there is one), like the other events of the surgery.
 - **Ids a spreadsheet rewrote in scientific notation are repaired** (see [Data notes](#data-notes)): 2
     fewer subjects, rows recovered, and `subject_id`s, and with them the splits, renumbered.
+- **New specs; opt-in billing codes and diagnosis history.** `MOVER_with_billing` adds `BILLING//…` and
+    `DIAGNOSIS_HISTORY//…` events at each subject's last event; `MOVER_EMR_only` leaves the measurements out.
+    `metadata/dataset.json` records the version as `EPIC_EMR-2024-01-20:0.5.0`.
 
 ## Citation
 
