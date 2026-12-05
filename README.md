@@ -11,22 +11,23 @@ badges and links once the repository exists. -->
 ![Static Badge](https://img.shields.io/badge/MEDS-0.4.1-blue)
 [![license](https://img.shields.io/badge/License-MIT-green.svg?labelColor=gray)](https://github.com/HowieRosier/MOVER_MEDS#license)
 
-This pipeline extracts the EPIC EMR dataset of [MOVER](https://mover.ics.uci.edu/), the Medical Informatics
+This pipeline extracts the EPIC dataset of [MOVER](https://mover.ics.uci.edu/), the Medical Informatics
 Operating Room Vitals and Events Repository of the University of California, Irvine (UCI) Medical Center,
 into the [MEDS format](https://medical-event-data-standard.github.io/). MOVER holds the records of adult
 patients who had surgery at the UCI Medical Center. Its EPIC dataset, the part recorded in the EPIC EHR
 system, which the center used from 2017 to 2022, holds 39,685 patients and 64,354 surgeries
-([Samad et al. 2023](https://doi.org/10.1093/jamiaopen/ooad084)). MOVER's other EHR dataset (SIS) and the
-waveforms are not converted; the EPIC flowsheet measurements are, by an opt-in spec (see
-[Flowsheet measurements (opt-in)](#flowsheet-measurements-opt-in)). The package was built from the
+([Samad et al. 2023](https://doi.org/10.1093/jamiaopen/ooad084)). The ETL converts its EMR tables and its
+flowsheet measurements (see [Flowsheet measurements](#flowsheet-measurements)); MOVER's other EHR dataset
+(SIS) and the waveforms are not converted (see [What is not included](#what-is-not-included)). The package was built from the
 [ETL_MEDS_Template](https://github.com/Medical-Event-Data-Standard/ETL_MEDS_Template) and uses the
-config-only layout of [MEDS-Extract](https://github.com/mmcdermott/MEDS_extract) with one small pre-stage,
+config-only layout of [MEDS-Extract](https://github.com/mmcdermott/MEDS_extract) with two pre-stages,
 and [suMEDS](https://github.com/rvandewater/suMEDS) enriches its code metadata.
 
 ## Usage
 
 MOVER's download server needs the credentials MOVER sends once its data use agreement is signed (see
-[Dataset access](#dataset-access)). With them, one command downloads the release and converts it:
+[Dataset access](#dataset-access)). With them, one command downloads the release (two archives, about 11.8
+GB) and converts it:
 
 ```bash
 pip install MOVER-MEDS
@@ -42,33 +43,43 @@ meds-extract-run spec=MOVER output_dir=$MEDS_OUTPUT_DIR
 `http` download source takes a login only as a Python tuple, which a spec cannot write, so the spec sends
 the `Authorization` header itself. The credentials are not written to the output or its logs.
 
-If you already have the archive (or downloaded it with your own tools), unpack it and point the ETL at
-its `EPIC_EMR/EMR` folder instead; no credentials are needed then:
+If you already have the archives (or downloaded them with your own tools), unpack `EPIC_EMR.tar.gz`, leave
+`Epic_flowsheets_cleaned.tar.gz` packed next to its `EPIC_EMR` folder, and point the ETL at the `EPIC_EMR/EMR`
+folder instead; no credentials are needed then:
 
 ```bash
-tar -xzf EPIC_EMR.tar.gz # writes EPIC_EMR/EMR/
-meds-extract-run spec=MOVER do_download=false input_dir=/path/to/EPIC_EMR/EMR output_dir=$MEDS_OUTPUT_DIR
+cd /path/to/mover && tar -xzf EPIC_EMR.tar.gz # writes EPIC_EMR/EMR/
+ls /path/to/mover                             # EPIC_EMR/  EPIC_EMR.tar.gz  Epic_flowsheets_cleaned.tar.gz
+meds-extract-run spec=MOVER do_download=false input_dir=/path/to/mover/EPIC_EMR/EMR output_dir=$MEDS_OUTPUT_DIR
 ```
+
+Without the flowsheet archive, the run stops with an error that names where it looked. To convert the EMR
+tables alone (what version 0.4 converted; minutes instead of about half an hour, no 10.7 GB archive), run
+`spec=MOVER_EMR_only` with the same options.
 
 When you run this, the program will:
 
-1. Unless `do_download=false`: download `EPIC_EMR.tar.gz` (about 1.1 GB) from
-    `https://mover-download.ics.uci.edu/` into `$MEDS_OUTPUT_DIR/.meds_extract_run/raw_input` (or
-    `download_dest_dir=`), unpack its `EPIC_EMR/EMR` folder there and delete the archive. The spec pins the
-    archive's SHA-256 (`1d86816c…44bf83`, the archive whose MD5 is given under
+1. Unless `do_download=false`: download `EPIC_EMR.tar.gz` (about 1.1 GB) and `Epic_flowsheets_cleaned.tar.gz`
+    (about 10.7 GB) from `https://mover-download.ics.uci.edu/` into
+    `$MEDS_OUTPUT_DIR/.meds_extract_run/raw_input` (or `download_dest_dir=`), unpack the `EPIC_EMR/EMR` folder
+    of the first there and delete it, and keep the second packed. The spec pins the SHA-256 of both archives
+    (`1d86816c…44bf83` and `0fb69399…6d1e68`, the archives whose MD5s are given under
     [Dataset access](#dataset-access)), so another release fails the download instead of being converted
-    unnoticed, and a later run that finds the unpacked tables downloads nothing.
-    `MOVER_DOWNLOAD_URL` replaces the server's address, for a mirror.
-2. Run the spec's pre-stage, `mover_side_tables` (this package's
+    unnoticed, and a later run that finds the unpacked tables and the verified flowsheet archive downloads
+    nothing. `MOVER_DOWNLOAD_URL` replaces the server's address, for a mirror.
+2. Run the spec's first pre-stage, `mover_side_tables` (this package's
     [`pre_MEDS.py`](src/MOVER_MEDS/pre_MEDS.py)). It checks the facts about the release that the spec relies
     on, and stops the run with an error if one does not hold (see
     [How this ETL is defined](#how-this-etl-is-defined)). Then it writes four small side tables the spec
     joins into `$MEDS_OUTPUT_DIR/mover_side_tables`: `subjects` (an integer `subject_id` for every patient of
-    `patient_information`, under each spelling of its `MRN`, with the inputs of `MEDS_BIRTH` and the end of
-    the patient's hospital record; see [Data notes](#data-notes) on the spellings), `surgeries` (the repaired
-    `LOG_ID` and the hospital stay of every surgery), `lab_names` and `medication_names` (one name per
-    lab code and per medication id). The raw folder is never modified.
-3. Build the MEDS cohort from the seven tables the spec reads and write it to `$MEDS_OUTPUT_DIR` (`data/`
+    `patient_information`, under each spelling of its `MRN`, with the inputs of `MEDS_BIRTH`; see
+    [Data notes](#data-notes) on the spellings), `surgeries` (the repaired `LOG_ID` and the hospital stay of
+    every surgery), `lab_names` and `medication_names` (one name per lab code and per medication id). Its
+    second pre-stage, `mover_flowsheets` ([`flowsheets.py`](src/MOVER_MEDS/flowsheets.py)), streams the
+    flowsheet archive into compact parquet shards, one row per distinct measurement (see
+    [Flowsheet measurements](#flowsheet-measurements)). The raw folder is never modified.
+3. Build the MEDS cohort from the seven EMR tables the spec reads and the flowsheet shards, and write it to
+    `$MEDS_OUTPUT_DIR` (`data/`
     and `metadata/`). All transformations and joins are declared in
     [`src/MOVER_MEDS/event_configs.yaml`](src/MOVER_MEDS/event_configs.yaml).
 4. Link unit siblings (suMEDS's `sumeds_link_unit_siblings` stage), write every `unit` in UCUM
@@ -80,14 +91,12 @@ When you run this, the program will:
 
 For the plain ETL without the suMEDS enrichment, add `skip_stages=[sumeds_enrich]`.
 
-Three opt-in specs convert more of the release. Run one instead of `spec=MOVER`, with the same options, into
-an output directory of its own:
+Two other specs take the same options. Run one instead of `spec=MOVER`, into an output directory of its own:
 
-| Spec                    | Adds to `MOVER`                                                                                                                                                                                       | Read first                                                                                  |
-| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `MOVER_with_billing`    | the billing codes and the diagnosis history (`patient_coding` and `patient_history`), at the end of each subject's record                                                                             | [Billing codes and diagnosis history (opt-in)](#billing-codes-and-diagnosis-history-opt-in) |
-| `MOVER_with_flowsheets` | the flowsheet measurements (vital signs, anaesthesia-machine data, intake and output and more; 257 million events from the separate archive `Epic_flowsheets_cleaned.tar.gz`, which it downloads too) | [Flowsheet measurements (opt-in)](#flowsheet-measurements-opt-in)                           |
-| `MOVER_full`            | both                                                                                                                                                                                                  | both                                                                                        |
+| Spec                 | What it builds                                                                                                                           | Read first                                                                                  |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `MOVER_with_billing` | `MOVER` plus the billing codes and the diagnosis history (`patient_coding` and `patient_history`), at each subject's last event (opt-in) | [Billing codes and diagnosis history (opt-in)](#billing-codes-and-diagnosis-history-opt-in) |
+| `MOVER_EMR_only`     | `MOVER` without the flowsheet measurements: the EMR tables only, with no need for `Epic_flowsheets_cleaned.tar.gz`                       | [Flowsheet measurements](#flowsheet-measurements)                                           |
 
 To parallelize the stages, pass a runner file:
 
@@ -138,8 +147,14 @@ tar -xzf EPIC_EMR.tar.gz # writes EPIC_EMR/EMR/
 `MOVER_with_billing` reads them too (see
 [Billing codes and diagnosis history (opt-in)](#billing-codes-and-diagnosis-history-opt-in)). The tenth table of
 the EPIC dataset, patient measurements (vitals, intake and output, pain levels and more), is not in this
-archive. The opt-in spec `MOVER_with_flowsheets` reads it from `Epic_flowsheets_cleaned.tar.gz` (see
-[Flowsheet measurements (opt-in)](#flowsheet-measurements-opt-in)).
+archive. The ETL reads it from a second archive, `Epic_flowsheets_cleaned.tar.gz` (10,679,635,091 bytes; see
+[Flowsheet measurements](#flowsheet-measurements)), tested on the archive whose MD5 is
+`c4f86c9618d07636ba69f1c27f25025a`, as listed in `md5sum_Epic_flowsheets_cleaned.tar.gz.txt`, and whose
+SHA-256 the spec pins (`0fb69399f81ce7e45ef244485fee3f596e1151c3a40541676543700db16d1e68`). Keep it packed:
+
+```bash
+md5sum Epic_flowsheets_cleaned.tar.gz # c4f86c9618d07636ba69f1c27f25025a
+```
 
 MOVER has no release numbers. The spec names this archive `EPIC_EMR-2024-01-20`, the date of the newest file
 and of the folders in it, and `metadata/dataset.json` records `dataset_version`
@@ -150,35 +165,35 @@ one, before relying on it.
 ## How this ETL is defined
 
 The ETL is one MESSY (MEDS-Extract Specification Syntax YAML) file,
-[`src/MOVER_MEDS/event_configs.yaml`](src/MOVER_MEDS/event_configs.yaml), and one small pre-stage,
-[`src/MOVER_MEDS/pre_MEDS.py`](src/MOVER_MEDS/pre_MEDS.py). The spec declares:
+[`src/MOVER_MEDS/event_configs.yaml`](src/MOVER_MEDS/event_configs.yaml), and two pre-stages,
+[`src/MOVER_MEDS/pre_MEDS.py`](src/MOVER_MEDS/pre_MEDS.py) (side tables) and
+[`src/MOVER_MEDS/flowsheets.py`](src/MOVER_MEDS/flowsheets.py) (the flowsheet shards). The spec declares:
 
 - **`sources:`**: the release's name (`dataset_version`), and the `dataset` download source: the EPIC EMR
-    archive on MOVER's server, with HTTP Basic credentials from `MOVER_AUTH`.
+    archive and the flowsheet archive on MOVER's server, with HTTP Basic credentials from `MOVER_AUTH`.
 - **`etl:`**: the dataset name and sharding (1,000 subjects per shard), what `metadata/dataset.json` says
-    about the dataset, the pre-stage, and the suMEDS stages that run after the ETL.
+    about the dataset, the pre-stages, and the suMEDS stages that run after the ETL.
 - **`_defaults:`**: every table takes its `subject_id` from the `subjects` side table, joined on the
     table's MRN column.
 - **One block per raw table**: how each row becomes one or more MEDS events, and how their codes are
     described.
 
 `pyproject.toml` registers the spec with MEDS-Extract's `MEDS_extract.pipelines` entry-point group under the
-name `MOVER`, which is what makes `spec=MOVER` work (and the opt-in specs,
-[`event_configs_with_billing.yaml`](src/MOVER_MEDS/event_configs_with_billing.yaml) as `MOVER_with_billing`,
-[`event_configs_with_flowsheets.yaml`](src/MOVER_MEDS/event_configs_with_flowsheets.yaml) as
-`MOVER_with_flowsheets` and [`event_configs_full.yaml`](src/MOVER_MEDS/event_configs_full.yaml) as
-`MOVER_full`); the suMEDS rules,
-[`src/MOVER_MEDS/sumeds_rules.yaml`](src/MOVER_MEDS/sumeds_rules.yaml), under the same name in suMEDS's
-`sumeds.rules` group; and the pre-stage as the MEDS-Transforms stage `mover_side_tables` (and the opt-in
-flowsheet pre-stage, [`flowsheets.py`](src/MOVER_MEDS/flowsheets.py), as `mover_flowsheets`).
+name `MOVER`, which is what makes `spec=MOVER` work (and the two other specs,
+[`event_configs_with_billing.yaml`](src/MOVER_MEDS/event_configs_with_billing.yaml) as `MOVER_with_billing`
+and [`event_configs_EMR_only.yaml`](src/MOVER_MEDS/event_configs_EMR_only.yaml) as `MOVER_EMR_only`); the
+suMEDS rules, [`src/MOVER_MEDS/sumeds_rules.yaml`](src/MOVER_MEDS/sumeds_rules.yaml), under the same name in
+suMEDS's `sumeds.rules` group; and the pre-stages as the MEDS-Transforms stages `mover_side_tables` and
+`mover_flowsheets` (and the opt-in post-stage of `MOVER_with_billing`,
+[`last_event.py`](src/MOVER_MEDS/last_event.py), as `mover_time_at_last_event`).
 
-MEDS-Extract reads one spec file per spec, with no include or inheritance, so each opt-in spec is a copy of
-`event_configs.yaml` with the changes its opt-in parts need (dataset name, pre-stages, download source),
-followed by the blocks of the tables it adds.
-[`scripts/write_opt_in_specs.py`](scripts/write_opt_in_specs.py) writes all three: it keeps the blocks of the
-billing part in `event_configs_with_billing.yaml` and those of the flowsheet part in
-`event_configs_with_flowsheets.yaml`, below a marker line, and writes `event_configs_full.yaml` from both. After
-changing `event_configs.yaml` or a part's blocks, run `uv run python scripts/write_opt_in_specs.py`;
+MEDS-Extract reads one spec file per spec, with no include or inheritance, so each other spec is a copy of
+`event_configs.yaml` with a few changes. [`scripts/write_opt_in_specs.py`](scripts/write_opt_in_specs.py)
+writes both: `event_configs_with_billing.yaml` with the pre-stage option and post-stage the billing tables
+need, followed by their blocks, which that file keeps below a marker line; and `event_configs_EMR_only.yaml`
+without the flowsheet block (the end of `event_configs.yaml`, below its marker line), the `mover_flowsheets`
+pre-stage and the flowsheet archive of the download. After changing `event_configs.yaml` or the billing
+blocks, run `uv run python scripts/write_opt_in_specs.py`;
 [`tests/test_opt_in_specs.py`](tests/test_opt_in_specs.py) fails while a spec is out of date.
 
 The pre-stage exists because MESSY cannot reduce a table over its own rows. Four things need such a
@@ -431,33 +446,24 @@ default spec unchanged, adds the events below, and names the dataset `MOVER_with
 
 TBD_BILLING_COUNTS
 
-## Flowsheet measurements (opt-in)
+## Flowsheet measurements
 
 MOVER's flowsheets hold what the EMR tables lack: ward vital signs (SpO2, pulse, respiratory rate, blood
 pressure, temperature, pain), the minute-by-minute anaesthesia-machine data (ETCO2, FiO2, PEEP, airway
 pressures, tidal and minute volume, volatile agents, gas flows), arterial-line pressures, intake and output
 and more. They come in their own archive, `Epic_flowsheets_cleaned.tar.gz` (10.7 GB; 152 GB unpacked), not
-in `EPIC_EMR.tar.gz`, and they are ten times the size of the rest of the build, so the default spec leaves
-them out. The opt-in spec `MOVER_with_flowsheets` adds them:
+in `EPIC_EMR.tar.gz`. Since version 0.5 the default spec, `MOVER`, converts them: they make up about nine
+tenths of its events. `MOVER_EMR_only` leaves them out (see [Usage](#usage)).
 
-```bash
-meds-extract-run spec=MOVER_with_flowsheets output_dir=$MEDS_OUTPUT_DIR # with MOVER_AUTH set, as in Usage
-# or, with the archives you downloaded yourself:
-ls /path/to/mover # EPIC_EMR/  Epic_flowsheets_cleaned.tar.gz
-meds-extract-run spec=MOVER_with_flowsheets do_download=false input_dir=/path/to/mover/EPIC_EMR/EMR \
-	output_dir=$MEDS_OUTPUT_DIR
-```
-
-It takes the same options as `spec=MOVER`, builds every event and code of the default spec unchanged, adds
-the `MEASUREMENT//…` events below, and names the dataset `MOVER_with_flowsheets` in `metadata/dataset.json`.
-Its second pre-stage, `mover_flowsheets` ([`src/MOVER_MEDS/flowsheets.py`](src/MOVER_MEDS/flowsheets.py)),
+The spec's second pre-stage, `mover_flowsheets` ([`src/MOVER_MEDS/flowsheets.py`](src/MOVER_MEDS/flowsheets.py)),
 reads the archive where it is, without unpacking it, or its unpacked `flowsheets_cleaned/` folder, which is
 faster. It looks in its option `archive`, then in `$MOVER_FLOWSHEETS`, then in `input_dir` and the three
-folders above it. With the download, the spec's download source fetches `Epic_flowsheets_cleaned.tar.gz` from
-MOVER's server next to `EPIC_EMR.tar.gz` and keeps it packed, at the top of the download folder (the run's
-`input_dir`), where the pre-stage finds it. The spec pins its SHA-256 (`0fb69399…6d1e68`; MOVER's MD5 is
-`c4f86c9618d07636ba69f1c27f25025a`), so another archive fails the download. The 10.7 GB archive stays in
-`$MEDS_OUTPUT_DIR/.meds_extract_run/raw_input` (or `download_dest_dir=`) after the run; a later run that
+folders above it, and stops the run, naming the paths it expected and `MOVER_EMR_only`, when it finds
+nothing, rather than build without the measurements. With the download, the spec's download source fetches
+the archive from MOVER's server next to `EPIC_EMR.tar.gz` and keeps it packed, at the top of the download
+folder (the run's `input_dir`), where the pre-stage finds it. The spec pins its SHA-256 (`0fb69399…6d1e68`;
+MOVER's MD5 is `c4f86c9618d07636ba69f1c27f25025a`), so another archive fails the download. The archive stays
+in `$MEDS_OUTPUT_DIR/.meds_extract_run/raw_input` (or `download_dest_dir=`) after the run; a later run that
 finds it there downloads nothing, but hashes it again (about a minute).
 
 **What the pre-stage does.** `Epic_flowsheets_cleaned` is MOVER's raw flowsheet export with 8 of its 27
@@ -544,6 +550,18 @@ archive in 8 to 10 minutes and finished in 9 to 11 (two runs), with a peak memor
 buckets peak at about 2 GB on disk and are deleted at the end; the shards take 548 MB. The whole ETL took
 15 minutes from the archive and 6.5 minutes from shards already built (`cache_dir`), with at most 9.1 GB of
 memory in any one process; the output's `data/` takes 750 MB.
+
+## What is not included
+
+- **SIS (`sis_emr.tar.gz`):** a separate cohort whose ids are surgeries, not patients, with no link to EPIC,
+    dates shifted independently, no outcomes, and a ventilator table truncated at Excel's row limit; a
+    separate `MOVER_SIS` ETL is on hold in [#6](https://github.com/HowieRosier/MOVER_MEDS/pull/6).
+- **Waveforms:** raw signals belong outside MEDS.
+- **`EPIC_patient_measurments.tar.gz`:** not needed, as `Epic_flowsheets_cleaned.tar.gz` holds the same rows
+    with the useful columns.
+- **Columns left out on purpose:** `ORDER_STATUS_NM` (the order's final state, so it leaks), free text (the
+    LDA description and site, `NOTE_TEXT`), redundant columns, and the lab `Abnormal Flag`, which can mostly
+    be derived from the value.
 
 ## Modelling choices and caveats
 
@@ -711,11 +729,12 @@ Properties of the release, measured on the full archive (MD5 above) and its buil
 The release cannot be used in CI, so [`tests/conftest.py`](tests/conftest.py) writes a tiny, fully synthetic
 input with the release's file names, headers and quirks (two-digit years, a surgery's rows repeated, a
 `LOG_ID` on two patients, dates without a time of day, heights in feet and inches, weights in ounces, padded
-values, a patient missing from `patient_information`; `tests/test_ids.py` adds ids in scientific notation):
+values, a patient missing from `patient_information`; `tests/test_ids.py` adds ids in scientific notation),
+and a synthetic `Epic_flowsheets_cleaned.tar.gz` next to it:
 
-- [`tests/e2e_synthetic_test.py`](tests/e2e_synthetic_test.py) runs `meds-extract-run spec=MOVER` over it,
-    pre-stage included, without the enrichment stage, and checks the events, times, values, identifiers and
-    code metadata;
+- [`tests/e2e_synthetic_test.py`](tests/e2e_synthetic_test.py) runs `meds-extract-run spec=MOVER_EMR_only`
+    over it, pre-stage included, without the enrichment stage, and checks the events, times, values,
+    identifiers and code metadata of the EMR tables;
 - [`tests/test_pre_MEDS.py`](tests/test_pre_MEDS.py) runs the pre-stage's doctests and checks its side
     tables and each check that stops a run;
 - [`tests/test_ids.py`](tests/test_ids.py) checks the repair of ids in scientific notation (both forms, ids of
@@ -726,28 +745,33 @@ values, a patient missing from `patient_information`; `tests/test_ids.py` adds i
     tables are wired, that every event describes its codes, that no event time is a bare date column and that
     every time column is missing after the release date, the columns being those the pre-stage counts;
 - [`tests/test_download.py`](tests/test_download.py) serves synthetic archives from a local stand-in for
-    MOVER's download server, behind HTTP Basic credentials, and checks the download of the default spec
-    (only the EMR tables are unpacked, a second run fetches nothing, a wrong archive or wrong credentials fail)
-    and of the flowsheet spec (the flowsheet archive stays packed where the pre-stage finds it), and both ETLs
-    run from the download;
-- [`tests/test_opt_in_specs.py`](tests/test_opt_in_specs.py) checks that every opt-in spec is what
-    `scripts/write_opt_in_specs.py` writes from the default spec, that each is registered under its name,
-    that `MOVER_full` is the default spec with the blocks, stages and download of both parts, and that the
-    flowsheet archive is pinned in the specs with flowsheets only;
-- [`tests/test_with_billing.py`](tests/test_with_billing.py) checks that the opt-in spec is the default spec
-    plus its own blocks, runs both specs over the same input, and checks that the
-    billing and history events sit at the end of the hospital record, never without a time, that CPT and HCPCS
-    codes get no description, and that every other event and code is the default build's;
+    MOVER's download server, behind HTTP Basic credentials, and checks the download of the default spec (only
+    the EMR tables are unpacked, the flowsheet archive stays packed where the pre-stage finds it, a second
+    run fetches nothing, a wrong archive or wrong credentials fail) and of `MOVER_EMR_only` (the EMR archive
+    only), and the ETL run from the download;
+- [`tests/test_opt_in_specs.py`](tests/test_opt_in_specs.py) checks that `MOVER_with_billing` and
+    `MOVER_EMR_only` are what `scripts/write_opt_in_specs.py` writes from the default spec, that exactly the
+    three specs are registered, that `MOVER_EMR_only` is the default spec without the flowsheet block,
+    pre-stage and archive, and that `MOVER_with_billing` is the default spec with the billing blocks, its
+    pre-stage option and post-stage;
+- [`tests/test_with_billing.py`](tests/test_with_billing.py) runs `MOVER_with_billing` and the default spec
+    over the same input, and checks that the billing and history events sit at each subject's last event of
+    any other kind, a later flowsheet measurement included, never without a time, with no event after them,
+    that CPT and HCPCS codes get no description, and that every other event and code is the default build's;
+- [`tests/test_last_event.py`](tests/test_last_event.py) runs the post-stage `mover_time_at_last_event` on
+    synthetic shards: placement, a subject without another timed event, the order and schema of a rewritten
+    shard, a second run, and the log line;
 - [`tests/test_flowsheets.py`](tests/test_flowsheets.py) runs the flowsheet pre-stage's doctests and runs it
     over a synthetic archive with the layout and quirks of `Epic_flowsheets_cleaned.tar.gz` (a header with
     padded names, CRLF line ends, padded values, `n/n` blood pressures with negative placeholders, rows
     repeated under two surgeries of a stay and across files, outcome, free-text, computed and rare items, rare
     free text, a date, a time that does not parse), from the archive and from its unpacked folder, and checks
     the shards, the counts, the reuse of a finished build and that a read error names no value;
-- [`tests/test_with_flowsheets.py`](tests/test_with_flowsheets.py) checks that `MOVER_with_flowsheets` is the
-    default spec plus its `flowsheets` block, pre-stage and download, runs it (with thresholds for a handful
-    of patients) and the default spec over the synthetic release and a synthetic archive, and checks the
-    measurement events, their units and descriptions, and that every other event is the default build's;
+- [`tests/test_measurements.py`](tests/test_measurements.py) runs the default spec (with flowsheet thresholds
+    for a handful of patients) and `MOVER_EMR_only` over the synthetic release and archive, and checks the
+    measurement events, their units and descriptions, that every other event is the `MOVER_EMR_only` build's,
+    and that the default spec stops with an error that names the expected paths and `MOVER_EMR_only` when
+    it finds no flowsheet archive;
 - [`tests/test_release_date.py`](tests/test_release_date.py) adds made-up rows with times after the release
     date, in every time column, to the synthetic input, and checks that they time no event, that the rest of
     their rows and every other event stay as they were, and that the pre-stage counts them;
@@ -761,8 +785,8 @@ values, a patient missing from `patient_information`; `tests/test_ids.py` adds i
 
 The [Synthetic ETL workflow](.github/workflows/synthetic-etl.yaml) also generates raw files from the spec
 with [MESSY-synth](https://pypi.org/project/MESSY-synth/) and runs the ETL over them. MESSY-synth writes the
-four side tables itself, so the workflow skips the pre-stage (`skip_stages=[mover_side_tables]`), as
-eICU-MEDS skips its own on generator data. All of these check the spec's mechanics, not its agreement with
+four side tables and the flowsheet table itself, so the workflow skips both pre-stages
+(`skip_stages=[mover_side_tables,mover_flowsheets]`), as eICU-MEDS skips its own on generator data. All of these check the spec's mechanics, not its agreement with
 the real release; never commit raw data or MEDS output derived from it.
 
 ```bash

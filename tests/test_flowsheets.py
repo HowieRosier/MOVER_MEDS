@@ -237,5 +237,9 @@ def test_command_line(archive: Path, tmp_path: Path):
 
 
 def test_find_source_reports_where_it_looked(tmp_path: Path):
-    with pytest.raises(FileNotFoundError, match="MOVER_FLOWSHEETS"):
-        fs.find_source(None, [tmp_path])
+    with pytest.raises(FileNotFoundError, match="MOVER_FLOWSHEETS") as error:
+        fs.find_source(None, [tmp_path / "EMR", tmp_path])
+    # It names the paths it expected, and the spec that needs no flowsheets.
+    assert str(tmp_path / fs.ARCHIVE_NAME) in str(error.value)
+    assert str(tmp_path / "EMR" / fs.ARCHIVE_NAME) in str(error.value)
+    assert "spec=MOVER_EMR_only" in str(error.value)

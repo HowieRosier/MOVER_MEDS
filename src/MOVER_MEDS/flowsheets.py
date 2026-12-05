@@ -347,10 +347,13 @@ def find_source(path: str | Path | None, search_dirs: list[Path]) -> Path:
                 return folder
         if (base / ARCHIVE_NAME).is_file():
             return base / ARCHIVE_NAME
+    expected = [str(c if c.name == ARCHIVE_NAME else c / ARCHIVE_NAME) for c in candidates]
     raise FileNotFoundError(
-        f"No {ARCHIVE_NAME} (or unpacked {FOLDER_NAME}/flowsheet_part<N>.csv) found in "
-        f"{[str(c) for c in candidates]}. Pass its location as the stage option `archive` or set "
-        "MOVER_FLOWSHEETS."
+        f"No {ARCHIVE_NAME} (or unpacked {FOLDER_NAME}/flowsheet_part<N>.csv) found: expected it at one of "
+        f"{expected}. The default spec MOVER converts the flowsheet measurements and needs this archive (the "
+        "download fetches it; by hand, put it next to the EPIC_EMR folder). Pass its location as the stage "
+        "option `archive` or set MOVER_FLOWSHEETS, or run spec=MOVER_EMR_only to convert the EMR tables "
+        "without the measurements."
     )
 
 

@@ -1,13 +1,14 @@
 """End-to-end run of the packaged ETL over a tiny, fully synthetic release.
 
 `conftest.py` writes made-up rows in the layout of the EMR folder of MOVER's EPIC release, and this runs
-`meds-extract-run spec=MOVER` over them with downloading disabled. Driving it through the registered
-name rather than a path makes this test cover the entry-point registration too, and the pre-stage with
-it. It leaves out the spec's suMEDS enrichment stage (`skip_stages=[sumeds_enrich]`), which would
-otherwise fetch ontology packs; `test_run_with_enrichment.py` runs it over the same input, offline. It
-checks the spec's mechanics (joins, time rules, units, which rows become which events), not that the real
-release still matches the spec: only a run over the real files can do that, see "Summary statistics" in
-the README.
+`meds-extract-run spec=MOVER_EMR_only` over them with downloading disabled: the default spec without the
+flowsheet measurements, which `test_measurements.py` runs, checking that every other event is this
+build's. Driving it through the registered name rather than a path makes this test cover the entry-point
+registration too, and the pre-stage with it. It leaves out the spec's suMEDS enrichment stage
+(`skip_stages=[sumeds_enrich]`), which would otherwise fetch ontology packs; `test_run_with_enrichment.py`
+runs the default spec over the same input, offline. It checks the spec's mechanics (joins, time rules,
+units, which rows become which events), not that the real release still matches the spec: only a run over
+the real files can do that, see "Summary statistics" in the README.
 """
 
 from datetime import datetime, timedelta
@@ -21,8 +22,8 @@ from conftest import N_SUBJECTS, RAW_VERSION
 from meds import CodeMetadataSchema, DataSchema
 from sumeds.testing import dataset_metadata, read_codes, run_cli
 
-SPEC = "MOVER"
-CONFIG_FP = Path(__file__).parents[1] / "src" / "MOVER_MEDS" / "event_configs.yaml"
+SPEC = "MOVER_EMR_only"
+CONFIG_FP = Path(__file__).parents[1] / "src" / "MOVER_MEDS" / "event_configs_EMR_only.yaml"
 #: A Julian year, the year the spec uses to turn an age into a birth time.
 YEAR = timedelta(days=365.25)
 

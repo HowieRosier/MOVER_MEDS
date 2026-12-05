@@ -1,9 +1,9 @@
-"""The opt-in specs are what `scripts/write_opt_in_specs.py` writes from the default spec.
+"""The other specs are what `scripts/write_opt_in_specs.py` writes from the default spec.
 
-`MOVER_with_billing`, `MOVER_with_flowsheets` and `MOVER_full` are copies of `event_configs.yaml` with the
-changes of their opt-in parts, followed by the parts' blocks. Each part's blocks are kept in its own spec
-file; `MOVER_full` has both parts and is written entirely by the script. The end-to-end runs are in
-`test_with_billing.py`, `test_with_flowsheets.py` and `test_download.py`.
+`MOVER_with_billing` is a copy of `event_configs.yaml` with the changes the billing tables need, followed by
+their blocks, which its file keeps. `MOVER_EMR_only` is a copy without the flowsheet measurements. The
+end-to-end runs are in `test_with_billing.py`, `e2e_synthetic_test.py`, `test_measurements.py` and
+`test_download.py`.
 """
 
 import doctest
@@ -42,58 +42,49 @@ def test_the_writer_examples():
     assert result.attempted > 0 and result.failed == 0
 
 
-def test_every_opt_in_spec_is_up_to_date():
-    """Run `uv run python scripts/write_opt_in_specs.py` after changing event_configs.yaml or a part."""
+def test_every_written_spec_is_up_to_date():
+    """Run `uv run python scripts/write_opt_in_specs.py` after changing event_configs.yaml."""
     for fp, rendered in _writer().render_all().items():
         assert fp.is_file(), fp.name
         assert fp.read_text() == rendered, fp.name
 
 
-def test_every_opt_in_spec_is_registered_under_its_name():
+def test_exactly_these_specs_are_registered():
     registered = {e.name: e.value for e in entry_points(group="MEDS_extract.pipelines")}
-    for spec in _writer().SPECS:
-        assert registered[spec.name] == f"MOVER_MEDS:{spec.file}"
-        assert MessyConfig.load(spec.name).dataset_name == spec.name
-        assert _raw(spec.file)["etl"]["dataset_name"] == spec.name
-
-
-def test_the_full_spec_is_the_default_spec_with_both_parts():
-    default = _raw("event_configs.yaml")
-    billing = _raw("event_configs_with_billing.yaml")
-    flowsheets = _raw("event_configs_with_flowsheets.yaml")
-    full = _raw("event_configs_full.yaml")
-    added = set(BILLING_TABLES) | {"flowsheets"}
-    assert set(full) == set(default) | added
-    # The blocks of both parts, as their own spec files keep them; every other table as the default spec's.
-    assert {t: full[t] for t in BILLING_TABLES} == {t: billing[t] for t in BILLING_TABLES}
-    assert full["flowsheets"] == flowsheets["flowsheets"]
-    assert {t: full[t] for t in default if t not in ("etl", "sources")} == {
-        t: body for t, body in default.items() if t not in ("etl", "sources")
-    }
-    # The download of the flowsheet spec, and the stages of both parts.
-    assert full["sources"] == flowsheets["sources"]
-    assert full["etl"].pop("pre_stages") == [{SIDE_TABLES_STAGE: {"with_billing": True}}, fs.STAGE_NAME]
-    assert full["etl"].pop("dataset_name") == "MOVER_full"
-    assert full["etl"].pop("post_stages") == [LAST_EVENT_STAGE, *default["etl"]["post_stages"]]
-    assert full["etl"] == {
-        k: v for k, v in default["etl"].items() if k not in ("pre_stages", "post_stages", "dataset_name")
-    }
-    assert (
-        set(MessyConfig.load("MOVER_full").table_prefixes)
-        == set(MessyConfig.load("MOVER").table_prefixes) | added
+    expected = {"MOVER": "MOVER_MEDS:event_configs.yaml"}
+    expected |= {spec.name: f"MOVER_MEDS:{spec.file}" for spec in _writer().SPECS}
+    assert registered == expected
+    for name, value in expected.items():
+        assert MessyConfig.load(name).dataset_name == name
+        assert _raw(value.split(":")[1])["etl"]["dataset_name"] == name
+    assert sorted(fp.name for fp in PACKAGE_DIR.glob("event_configs*.yaml")) == sorted(
+        v.split(":")[1] for v in expected.values()
     )
 
 
-def test_the_flowsheet_archive_is_pinned_where_the_flowsheets_are():
-    writer = _writer()
-    for spec in writer.SPECS:
-        urls = _raw(spec.file)["sources"]["dataset"][0]["urls"]
-        archives = {u["url"].rsplit("/", 1)[1]: u for u in urls}
-        if "flowsheets" in spec.parts:
-            assert set(archives) == {"EPIC_EMR.tar.gz", fs.ARCHIVE_NAME}, spec.name
-            assert archives[fs.ARCHIVE_NAME] == {
-                "url": archives[fs.ARCHIVE_NAME]["url"],
-                "sha256": writer.FLOWSHEETS_SHA256,
-            }
-        else:
-            assert set(archives) == {"EPIC_EMR.tar.gz"}, spec.name
+def test_the_emr_only_spec_is_the_default_spec_without_the_flowsheets():
+    default, emr_only = _raw("event_configs.yaml"), _raw("event_configs_EMR_only.yaml")
+    assert default.pop("flowsheets")
+    assert default["etl"].pop("pre_stages") == [SIDE_TABLES_STAGE, fs.STAGE_NAME]
+    assert emr_only["etl"].pop("pre_stages") == [SIDE_TABLES_STAGE]
+    assert default["etl"].pop("dataset_name") == "MOVER"
+    assert emr_only["etl"].pop("dataset_name") == "MOVER_EMR_only"
+    (emr, flowsheets) = default["sources"]["dataset"][0].pop("urls")
+    assert flowsheets["url"].endswith(f"/{fs.ARCHIVE_NAME}")
+    assert emr_only["sources"]["dataset"][0].pop("urls") == [emr]
+    assert emr_only == default
+    assert set(MessyConfig.load("MOVER").table_prefixes) == set(
+        MessyConfig.load("MOVER_EMR_only").table_prefixes
+    ) | {"flowsheets"}
+
+
+def test_the_billing_spec_is_the_default_spec_with_the_billing_tables():
+    default, billing = _raw("event_configs.yaml"), _raw("event_configs_with_billing.yaml")
+    assert set(billing) == set(default) | set(BILLING_TABLES)
+    assert {t: billing[t] for t in default if t != "etl"} == {t: b for t, b in default.items() if t != "etl"}
+    assert billing["etl"] == {
+        **default["etl"],
+        "dataset_name": "MOVER_with_billing",
+        "pre_stages": [{SIDE_TABLES_STAGE: {"with_billing": True}}, fs.STAGE_NAME],
+        "post_stages": [LAST_EVENT_STAGE, *default["etl"]["post_stages"]],
+    }

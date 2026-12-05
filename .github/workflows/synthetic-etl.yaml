@@ -57,6 +57,9 @@ jobs:
         # patient_information.csv). MESSY-synth writes the four side tables itself, from the spec's
         # joins, and the spec reads them from `input_dir`. pre_MEDS.py is covered by its doctests and
         # tests/test_pre_MEDS.py, and the whole ETL, pre-stage included, by tests/e2e_synthetic_test.py.
+        # `skip_stages=[..., mover_flowsheets]` likewise: that pre-stage streams Epic_flowsheets_cleaned.tar.gz
+        # into the `flowsheets` table, which MESSY-synth writes itself; flowsheets.py is covered by
+        # tests/test_flowsheets.py, and the ETL with it by tests/test_measurements.py.
         run: |
           # MESSY-synth parses the spec with its own MEDS-Extract, which must read
           # `etl.cleanup_intermediates` (0.9.2+; earlier releases reject it). MESSY_synth 0.1.1
@@ -65,7 +68,7 @@ jobs:
             --with "MEDS-extract>=0.9.2,<0.10" \
             MESSY-synth ./src/MOVER_MEDS/event_configs.yaml -o raw_synthetic/ --explain
           uv run --locked meds-extract-run spec=MOVER output_dir=./meds_synth \
-            input_dir=raw_synthetic do_download=false 'skip_stages=[mover_side_tables]'
+            input_dir=raw_synthetic do_download=false 'skip_stages=[mover_side_tables,mover_flowsheets]'
           for f in dataset.json codes.parquet subject_splits.parquet; do
             test -f "meds_synth/metadata/$f"
           done

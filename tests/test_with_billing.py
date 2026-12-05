@@ -17,10 +17,12 @@ from pathlib import Path
 import polars as pl
 import pytest
 import yaml
-from conftest import ORPHAN, P
+from conftest import FLOWSHEETS, ORPHAN, P, write_flowsheet_archive
 from MEDS_extract.config import MessyConfig
 from sumeds.testing import dataset_metadata, read_codes, run_cli
+from test_measurements import spec_for_few_patients
 
+from MOVER_MEDS import flowsheets as fs
 from MOVER_MEDS.last_event import STAGE_NAME as LAST_EVENT_STAGE
 from MOVER_MEDS.pre_MEDS import BILLING_NAME_TABLES, BILLING_TABLES, STAGE_NAME, write_side_tables
 
@@ -52,7 +54,7 @@ def test_the_spec_is_the_default_spec_plus_the_two_tables():
     assert opt_in["etl"] == {
         **default["etl"],
         "dataset_name": SPEC,
-        "pre_stages": [{STAGE_NAME: {"with_billing": True}}],
+        "pre_stages": [{STAGE_NAME: {"with_billing": True}}, "mover_flowsheets"],
         "post_stages": [LAST_EVENT_STAGE, *default["etl"]["post_stages"]],
     }
     config = MessyConfig.load(SPEC)
@@ -306,3 +308,23 @@ def test_a_spelling_in_scientific_notation_of_the_two_tables_is_repaired(raw_dir
     assert by_spelling[spelled]["subject_id"] == by_spelling[patient]["subject_id"]
     write_side_tables(release, tmp_path / "default")
     assert spelled not in pl.read_parquet(tmp_path / "default" / "subjects.parquet")["MRN"].to_list()
+
+
+def test_a_later_measurement_moves_them_after_it(raw_dir: Path, tmp_path: Path):
+    """The last event is taken from the built cohort: a flowsheet measurement recorded after every EMR event
+    of subject 1 (a clinic visit, say) carries its billing and history events along."""
+    late = datetime(2023, 6, 1, 8, 0)
+    flowsheets = {**FLOWSHEETS}
+    flowsheets["flowsheet_part2.csv"] = [
+        *flowsheets["flowsheet_part2.csv"],
+        ["L01", P[0], "Vital Signs", "SpO2", "POST-OP", f"{late:%Y-%m-%d %H:%M:%S}", "97", "%"],
+    ]
+    archive = write_flowsheet_archive(tmp_path / fs.ARCHIVE_NAME, flowsheets)
+    spec_fp = spec_for_few_patients(PACKAGE_DIR / "event_configs_with_billing.yaml", tmp_path / "spec.yaml")
+    output_dir = tmp_path / "MEDS_cohort"
+    run_cli(*_run(str(spec_fp), raw_dir, output_dir), env={"MOVER_FLOWSHEETS": str(archive)})
+    events = _events(output_dir)
+    first = events.filter(pl.col("subject_id") == 1)
+    assert first.filter(pl.col("code").str.starts_with("MEASUREMENT//"))["time"].max() == late
+    assert set(first.filter(NEW)["time"]) == {late}
+    assert first.filter(~NEW)["time"].max() == late

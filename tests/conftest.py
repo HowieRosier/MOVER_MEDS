@@ -13,13 +13,18 @@ Subject ids are the ranks of the MRNs of `patient_information`, so patient `P[n]
 `n + 1`. `ORPHAN` has rows in other tables only and is no subject, although its id sorts first.
 
 `patient_coding` and `patient_history` are read by the opt-in spec `MOVER_with_billing` only; the default
-spec runs over the same folder and ignores them.
+spec runs over the same folder and ignores them. The default spec also reads the flowsheet archive, which
+`raw_dir` puts next to the `EPIC_EMR` folder (`write_flowsheet_archive`).
 """
 
+import io
+import tarfile
 from pathlib import Path
 
 import polars as pl
 import pytest
+
+from MOVER_MEDS import flowsheets as fs
 
 #: Twelve patients, so that each of the train, tuning and held-out splits gets at least one subject.
 P = [f"mrn{i:013d}" for i in range(1, 13)]
@@ -332,6 +337,45 @@ TABLES: dict[str, pl.DataFrame] = {
 }
 
 
+#: The synthetic flowsheet archive, `Epic_flowsheets_cleaned.tar.gz`, as the release lays it out (19 CSVs
+#: under `flowsheets_cleaned/`; here two). Its items are recorded for a handful of surgeries, below the
+#: default thresholds of the `mover_flowsheets` pre-stage, so a run of the registered default spec keeps no
+#: measurement; `test_measurements.py` runs a copy of the spec with thresholds for these patients.
+HEADER = ",LOG_ID,MRN,FLO_NAME,FLO_DISPLAY_NAME,RECORD_TYPE,RECORDED_TIME,MEAS_VALUE,UNITS"
+T0, T1 = "2020-01-02 08:00:00", "2020-01-02 09:00:00"
+
+
+def _patient_rows(log_id: str, mrn: str, t: str) -> list[list[str]]:
+    return [
+        [log_id, mrn, " Vital Signs", "SpO2 ", "PRE-OP", t, "98", "%"],
+        [log_id, mrn, "Vital Signs", "BP", "PRE-OP", t, "120/80", ""],
+        [log_id, mrn, "Vital Signs", "Temp", "PRE-OP", t, "98.6", ""],
+        [log_id, mrn, "Vital Signs", "O2 Device", "PRE-OP", t, "Nasal cannula", ""],
+        [log_id, mrn, "Complication/Disposition", "OR COMPLICATIONS", "POST-OP", t, "None", ""],
+    ]
+
+
+FLOWSHEETS = {
+    # P[0] (subject 1): two surgeries of one stay, so its rows are there twice; P[1] (subject 2) once.
+    "flowsheet_part1.csv": _patient_rows("L01", P[0], T0) + _patient_rows("L03", P[1], T0),
+    "flowsheet_part2.csv": _patient_rows("L02", P[0], T0)
+    + _patient_rows("L02", P[0], T1)
+    # A patient who is not in patient_information: no subject, no events.
+    + _patient_rows("L98", ORPHAN, T0),
+}
+
+
+def write_flowsheet_archive(fp: Path, flowsheets: dict[str, list[list[str]]] = FLOWSHEETS) -> Path:
+    """Write a synthetic `Epic_flowsheets_cleaned.tar.gz` of `flowsheets` (file name -> rows) to `fp`."""
+    with tarfile.open(fp, "w:gz") as tar:
+        for name, rows in flowsheets.items():
+            data = "\n".join([HEADER] + [",".join([str(i), *r]) for i, r in enumerate(rows)]).encode()
+            info = tarfile.TarInfo(f"{fs.FOLDER_NAME}/{name}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return fp
+
+
 def write_synthetic_input(root: Path) -> None:
     """The synthetic raw tables, as CSV files under `root` (the layout of the release's EMR folder)."""
     root.mkdir(parents=True, exist_ok=True)
@@ -341,6 +385,9 @@ def write_synthetic_input(root: Path) -> None:
 
 @pytest.fixture(scope="session")
 def raw_dir(tmp_path_factory) -> Path:
-    raw = tmp_path_factory.mktemp("raw") / "EPIC_EMR" / "EMR"
+    """The EMR folder of the synthetic release, with the flowsheet archive next to its EPIC_EMR folder."""
+    root = tmp_path_factory.mktemp("raw")
+    raw = root / "EPIC_EMR" / "EMR"
     write_synthetic_input(raw)
+    write_flowsheet_archive(root / fs.ARCHIVE_NAME)
     return raw

@@ -53,20 +53,17 @@ dev = [
 ]
 
 # Registers the spec with MEDS-Extract's generic runner: after `pip install`,
-# `meds-extract-run spec=MOVER output_dir=...` runs the whole ETL, and the output's
-# provenance metadata is stamped with this package's version.
+# `meds-extract-run spec=MOVER output_dir=...` runs the whole ETL (the EMR tables and the flowsheet
+# measurements), and the output's provenance metadata is stamped with this package's version.
 [project.entry-points."MEDS_extract.pipelines"]
 "MOVER" = "MOVER_MEDS:event_configs.yaml"
-# The opt-in specs. Their files are written from event_configs.yaml by scripts/write_opt_in_specs.py, and
+# The other specs. Their files are written from event_configs.yaml by scripts/write_opt_in_specs.py, and
 # their suMEDS stage uses the `MOVER` rules.
-# MOVER plus the billing codes and the diagnosis history, placed at the end of each subject's record
-# (README, "Billing codes and diagnosis history (opt-in)").
+# MOVER plus the billing codes and the diagnosis history, placed at each subject's last event (README,
+# "Billing codes and diagnosis history (opt-in)").
 "MOVER_with_billing" = "MOVER_MEDS:event_configs_with_billing.yaml"
-# MOVER plus the EPIC flowsheet measurements, through the `mover_flowsheets` pre-stage (README,
-# "Flowsheet measurements (opt-in)").
-"MOVER_with_flowsheets" = "MOVER_MEDS:event_configs_with_flowsheets.yaml"
-# MOVER plus both.
-"MOVER_full" = "MOVER_MEDS:event_configs_full.yaml"
+# MOVER without the flowsheet measurements: the EMR tables only, without the 10.7 GB flowsheet archive.
+"MOVER_EMR_only" = "MOVER_MEDS:event_configs_EMR_only.yaml"
 
 # Registers the suMEDS rules under the same name, so the spec's `sumeds_enrich` stage and
 # `suMEDS-enrich --rules MOVER` find them.
@@ -77,8 +74,8 @@ dev = [
 # table over its own rows, so the patient ids, the birth inputs and one name per code come from here.
 [project.entry-points."MEDS_transforms.stages"]
 mover_side_tables = "MOVER_MEDS.pre_MEDS:main"
-# The opt-in pre-stage that streams the flowsheet archive into compact parquet shards
-# (MOVER_MEDS.flowsheets; README, "Flowsheet measurements (opt-in)").
+# The pre-stage that streams the flowsheet archive into compact parquet shards (MOVER_MEDS.flowsheets;
+# README, "Flowsheet measurements").
 mover_flowsheets = "MOVER_MEDS.flowsheets:main"
 # The opt-in post-stage that places the events of the billing tables at each subject's last event, once
 # the cohort is built (MOVER_MEDS.last_event; README, "Billing codes and diagnosis history (opt-in)").
