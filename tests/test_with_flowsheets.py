@@ -7,8 +7,6 @@ suMEDS enrichment, and checks the measurement events and their code metadata, an
 is exactly what the default spec builds from the same EMR tables.
 """
 
-import doctest
-import importlib.util
 import io
 import os
 import tarfile
@@ -55,16 +53,20 @@ FLOWSHEETS = {
 }
 
 
-@pytest.fixture(scope="module")
-def flowsheet_archive(tmp_path_factory) -> Path:
-    fp = tmp_path_factory.mktemp("flowsheets") / fs.ARCHIVE_NAME
+def write_flowsheet_archive(fp: Path, flowsheets: dict[str, list[list[str]]] = FLOWSHEETS) -> Path:
+    """Write a synthetic `Epic_flowsheets_cleaned.tar.gz` of `flowsheets` (file name -> rows) to `fp`."""
     with tarfile.open(fp, "w:gz") as tar:
-        for name, rows in FLOWSHEETS.items():
+        for name, rows in flowsheets.items():
             data = "\n".join([HEADER] + [",".join([str(i), *r]) for i, r in enumerate(rows)]).encode()
             info = tarfile.TarInfo(f"{fs.FOLDER_NAME}/{name}")
             info.size = len(data)
             tar.addfile(info, io.BytesIO(data))
     return fp
+
+
+@pytest.fixture(scope="module")
+def flowsheet_archive(tmp_path_factory) -> Path:
+    return write_flowsheet_archive(tmp_path_factory.mktemp("flowsheets") / fs.ARCHIVE_NAME)
 
 
 def _run(spec: str, raw_dir: Path, output_dir: Path, archive: Path | None = None) -> pl.DataFrame:
@@ -103,33 +105,17 @@ def default_events(tmp_path_factory, raw_dir: Path) -> pl.DataFrame:
     return _run("MOVER", raw_dir, tmp_path_factory.mktemp("default") / "MEDS_cohort")
 
 
-def _writer():
-    fp = Path(__file__).parents[1] / "scripts" / "write_with_flowsheets_spec.py"
-    spec = importlib.util.spec_from_file_location("write_with_flowsheets_spec", fp)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-def test_the_writer_example():
-    result = doctest.testmod(_writer())
-    assert result.attempted > 0 and result.failed == 0
-
-
-def test_the_copy_of_the_default_spec_is_up_to_date():
-    """Run `uv run python scripts/write_with_flowsheets_spec.py` after changing event_configs.yaml."""
-    writer = _writer()
-    current = writer.WITH_FLOWSHEETS_SPEC.read_text()
-    assert writer.render(writer.BASE_SPEC.read_text(), current) == current
-
-
-def test_only_the_name_and_the_pre_stages_differ_from_the_default_spec():
+def test_only_the_name_the_pre_stages_and_the_download_differ_from_the_default_spec():
     default = yaml.safe_load(SPEC_FP.with_name("event_configs.yaml").read_text())
     opt_in = yaml.safe_load(SPEC_FP.read_text())
     assert opt_in.pop("flowsheets")
     assert opt_in["etl"].pop("dataset_name") == SPEC
     assert opt_in["etl"].pop("pre_stages") == [*default["etl"].pop("pre_stages"), fs.STAGE_NAME]
     default["etl"].pop("dataset_name")
+    # The download source fetches the flowsheet archive too, after the EMR archive, and keeps it packed.
+    (emr, flowsheets) = opt_in["sources"]["dataset"][0].pop("urls")
+    assert [emr] == default["sources"]["dataset"][0].pop("urls")
+    assert flowsheets["url"].endswith(f"/{fs.ARCHIVE_NAME}") and set(flowsheets) == {"url", "sha256"}
     assert opt_in == default
 
 

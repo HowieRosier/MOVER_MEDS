@@ -80,14 +80,14 @@ When you run this, the program will:
 
 For the plain ETL without the suMEDS enrichment, add `skip_stages=[sumeds_enrich]`.
 
-To also convert the billing codes and the diagnosis history (`patient_coding` and `patient_history`), placed
-at the end of each patient's hospital record, run the opt-in spec `spec=MOVER_with_billing` instead of
-`spec=MOVER`, with the same options; read
-[Billing codes and diagnosis history (opt-in)](#billing-codes-and-diagnosis-history-opt-in) first.
+Three opt-in specs convert more of the release. Run one instead of `spec=MOVER`, with the same options, into
+an output directory of its own:
 
-To also convert the flowsheet measurements (vital signs, anaesthesia-machine data, intake and output and
-more; 257 million events from the separate archive `Epic_flowsheets_cleaned.tar.gz`), run the opt-in spec
-`spec=MOVER_with_flowsheets`; read [Flowsheet measurements (opt-in)](#flowsheet-measurements-opt-in) first.
+| Spec                    | Adds to `MOVER`                                                                                                                                                                                       | Read first                                                                                  |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
+| `MOVER_with_billing`    | the billing codes and the diagnosis history (`patient_coding` and `patient_history`), at the end of each subject's record                                                                             | [Billing codes and diagnosis history (opt-in)](#billing-codes-and-diagnosis-history-opt-in) |
+| `MOVER_with_flowsheets` | the flowsheet measurements (vital signs, anaesthesia-machine data, intake and output and more; 257 million events from the separate archive `Epic_flowsheets_cleaned.tar.gz`, which it downloads too) | [Flowsheet measurements (opt-in)](#flowsheet-measurements-opt-in)                           |
+| `MOVER_full`            | both                                                                                                                                                                                                  | both                                                                                        |
 
 To parallelize the stages, pass a runner file:
 
@@ -163,14 +163,23 @@ The ETL is one MESSY (MEDS-Extract Specification Syntax YAML) file,
     described.
 
 `pyproject.toml` registers the spec with MEDS-Extract's `MEDS_extract.pipelines` entry-point group under the
-name `MOVER`, which is what makes `spec=MOVER` work (and the opt-in spec,
-[`event_configs_with_billing.yaml`](src/MOVER_MEDS/event_configs_with_billing.yaml), under the name
-`MOVER_with_billing`, and
-[`event_configs_with_flowsheets.yaml`](src/MOVER_MEDS/event_configs_with_flowsheets.yaml), under the name
-`MOVER_with_flowsheets`); the suMEDS rules,
+name `MOVER`, which is what makes `spec=MOVER` work (and the opt-in specs,
+[`event_configs_with_billing.yaml`](src/MOVER_MEDS/event_configs_with_billing.yaml) as `MOVER_with_billing`,
+[`event_configs_with_flowsheets.yaml`](src/MOVER_MEDS/event_configs_with_flowsheets.yaml) as
+`MOVER_with_flowsheets` and [`event_configs_full.yaml`](src/MOVER_MEDS/event_configs_full.yaml) as
+`MOVER_full`); the suMEDS rules,
 [`src/MOVER_MEDS/sumeds_rules.yaml`](src/MOVER_MEDS/sumeds_rules.yaml), under the same name in suMEDS's
 `sumeds.rules` group; and the pre-stage as the MEDS-Transforms stage `mover_side_tables` (and the opt-in
 flowsheet pre-stage, [`flowsheets.py`](src/MOVER_MEDS/flowsheets.py), as `mover_flowsheets`).
+
+MEDS-Extract reads one spec file per spec, with no include or inheritance, so each opt-in spec is a copy of
+`event_configs.yaml` with the changes its opt-in parts need (dataset name, pre-stages, download source),
+followed by the blocks of the tables it adds.
+[`scripts/write_opt_in_specs.py`](scripts/write_opt_in_specs.py) writes all three: it keeps the blocks of the
+billing part in `event_configs_with_billing.yaml` and those of the flowsheet part in
+`event_configs_with_flowsheets.yaml`, below a marker line, and writes `event_configs_full.yaml` from both. After
+changing `event_configs.yaml` or a part's blocks, run `uv run python scripts/write_opt_in_specs.py`;
+[`tests/test_opt_in_specs.py`](tests/test_opt_in_specs.py) fails while a spec is out of date.
 
 The pre-stage exists because MESSY cannot reduce a table over its own rows. Four things need such a
 reduction: the repair of the ids a spreadsheet rewrote in scientific notation (a spelling is matched against
@@ -369,6 +378,7 @@ them describes the patient's whole record and can describe something that happen
 The default spec, `MOVER`, leaves them out. The opt-in spec `MOVER_with_billing` adds them:
 
 ```bash
+meds-extract-run spec=MOVER_with_billing output_dir=$MEDS_OUTPUT_DIR # with MOVER_AUTH set, as in Usage
 meds-extract-run spec=MOVER_with_billing do_download=false input_dir=/path/to/EPIC_EMR/EMR output_dir=$MEDS_OUTPUT_DIR
 ```
 
@@ -452,6 +462,8 @@ in `EPIC_EMR.tar.gz`, and they are ten times the size of the rest of the build, 
 them out. The opt-in spec `MOVER_with_flowsheets` adds them:
 
 ```bash
+meds-extract-run spec=MOVER_with_flowsheets output_dir=$MEDS_OUTPUT_DIR # with MOVER_AUTH set, as in Usage
+# or, with the archives you downloaded yourself:
 ls /path/to/mover # EPIC_EMR/  Epic_flowsheets_cleaned.tar.gz
 meds-extract-run spec=MOVER_with_flowsheets do_download=false input_dir=/path/to/mover/EPIC_EMR/EMR \
 	output_dir=$MEDS_OUTPUT_DIR
@@ -462,8 +474,12 @@ the `MEASUREMENT//…` events below, and names the dataset `MOVER_with_flowsheet
 Its second pre-stage, `mover_flowsheets` ([`src/MOVER_MEDS/flowsheets.py`](src/MOVER_MEDS/flowsheets.py)),
 reads the archive where it is, without unpacking it, or its unpacked `flowsheets_cleaned/` folder, which is
 faster. It looks in its option `archive`, then in `$MOVER_FLOWSHEETS`, then in `input_dir` and the three
-folders above it. `meds-extract-run` does not download the archive; MOVER's download server has it next to
-`EPIC_EMR.tar.gz`.
+folders above it. With the download, the spec's download source fetches `Epic_flowsheets_cleaned.tar.gz` from
+MOVER's server next to `EPIC_EMR.tar.gz` and keeps it packed, at the top of the download folder (the run's
+`input_dir`), where the pre-stage finds it. The spec pins its SHA-256 (`0fb69399…6d1e68`; MOVER's MD5 is
+`c4f86c9618d07636ba69f1c27f25025a`), so another archive fails the download. The 10.7 GB archive stays in
+`$MEDS_OUTPUT_DIR/.meds_extract_run/raw_input` (or `download_dest_dir=`) after the run; a later run that
+finds it there downloads nothing, but hashes it again (about a minute).
 
 **What the pre-stage does.** `Epic_flowsheets_cleaned` is MOVER's raw flowsheet export with 8 of its 27
 columns: an unnamed index, then `LOG_ID, MRN, FLO_NAME, FLO_DISPLAY_NAME, RECORD_TYPE, RECORDED_TIME, MEAS_VALUE, UNITS`. It has 1,440,918,933 rows in 19 files. Nothing in it was cleaned, and most of it is
@@ -730,8 +746,17 @@ values, a patient missing from `patient_information`; `tests/test_ids.py` adds i
 - [`tests/test_config.py`](tests/test_config.py) checks that the spec loads, that the pre-stage and its side
     tables are wired, that every event describes its codes, that no event time is a bare date column and that
     every time column is missing after the release date, the columns being those the pre-stage counts;
-- [`tests/test_with_billing.py`](tests/test_with_billing.py) checks that the opt-in spec is an up-to-date
-    copy of the default spec plus its own blocks, runs both specs over the same input, and checks that the
+- [`tests/test_download.py`](tests/test_download.py) serves synthetic archives from a local stand-in for
+    MOVER's download server, behind HTTP Basic credentials, and checks the download of the default spec
+    (only the EMR tables are unpacked, a second run fetches nothing, a wrong archive or wrong credentials fail)
+    and of the flowsheet spec (the flowsheet archive stays packed where the pre-stage finds it), and both ETLs
+    run from the download;
+- [`tests/test_opt_in_specs.py`](tests/test_opt_in_specs.py) checks that every opt-in spec is what
+    `scripts/write_opt_in_specs.py` writes from the default spec, that each is registered under its name,
+    that `MOVER_full` is the default spec with the blocks, stages and download of both parts, and that the
+    flowsheet archive is pinned in the specs with flowsheets only;
+- [`tests/test_with_billing.py`](tests/test_with_billing.py) checks that the opt-in spec is the default spec
+    plus its own blocks, runs both specs over the same input, and checks that the
     billing and history events sit at the end of the hospital record, never without a time, that CPT and HCPCS
     codes get no description, and that every other event and code is the default build's;
 - [`tests/test_flowsheets.py`](tests/test_flowsheets.py) runs the flowsheet pre-stage's doctests and runs it
@@ -740,8 +765,8 @@ values, a patient missing from `patient_information`; `tests/test_ids.py` adds i
     repeated under two surgeries of a stay and across files, outcome, free-text, computed and rare items, rare
     free text, a date, a time that does not parse), from the archive and from its unpacked folder, and checks
     the shards, the counts, the reuse of a finished build and that a read error names no value;
-- [`tests/test_with_flowsheets.py`](tests/test_with_flowsheets.py) checks that `MOVER_with_flowsheets` is an
-    up-to-date copy of the default spec plus its `flowsheets` block, runs it (with thresholds for a handful
+- [`tests/test_with_flowsheets.py`](tests/test_with_flowsheets.py) checks that `MOVER_with_flowsheets` is the
+    default spec plus its `flowsheets` block, pre-stage and download, runs it (with thresholds for a handful
     of patients) and the default spec over the synthetic release and a synthetic archive, and checks the
     measurement events, their units and descriptions, and that every other event is the default build's;
 - [`tests/test_release_date.py`](tests/test_release_date.py) adds made-up rows with times after the release

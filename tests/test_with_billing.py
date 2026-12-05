@@ -1,15 +1,14 @@
 """The opt-in spec `MOVER_with_billing`: the default spec plus `patient_coding` and `patient_history`.
 
-`MOVER_with_billing` is a copy of the default spec, written by `scripts/write_with_billing_spec.py`, with
-its own blocks for the two tables after it. These tests check that the copy is up to date and changes
-nothing but the dataset name and the pre-stage option, then run `meds-extract-run spec=MOVER_with_billing`
+`MOVER_with_billing` is a copy of the default spec, written by `scripts/write_opt_in_specs.py`, with its own
+blocks for the two tables after it (`test_opt_in_specs.py` checks that the copy is up to date). These tests
+check that it changes nothing but the dataset name and the pre-stage option, then run `meds-extract-run spec=MOVER_with_billing`
 over the synthetic release of `conftest.py` (without the suMEDS enrichment) and check that the two tables'
 events sit at the end of each patient's hospital record, never without a time, under their own prefixes;
 that a CPT code gets no description and no revenue-centre name; and that every other event and code is
 exactly what the default spec builds from the same input.
 """
 
-import importlib.util
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -39,24 +38,8 @@ RECORD_END = {
 }
 
 
-def _writer():
-    spec = importlib.util.spec_from_file_location(
-        "write_with_billing_spec", ROOT / "scripts" / "write_with_billing_spec.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def _raw(name: str) -> dict:
     return yaml.safe_load((PACKAGE_DIR / name).read_text())
-
-
-def test_the_copy_of_the_default_spec_is_up_to_date():
-    """Run `uv run python scripts/write_with_billing_spec.py` after changing event_configs.yaml."""
-    writer = _writer()
-    current = writer.WITH_BILLING_SPEC.read_text()
-    assert writer.render(writer.BASE_SPEC.read_text(), current) == current
 
 
 def test_the_spec_is_the_default_spec_plus_the_two_tables():
