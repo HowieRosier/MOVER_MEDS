@@ -1,13 +1,14 @@
 """End-to-end run of the packaged ETL over a tiny, fully synthetic release.
 
 `conftest.py` writes made-up rows in the layout of the EMR folder of MOVER's EPIC release, and this runs
-`meds-extract-run spec=MOVER` over them with downloading disabled. Driving it through the registered
-name rather than a path makes this test cover the entry-point registration too, and the pre-stage with
-it. It leaves out the spec's suMEDS enrichment stage (`skip_stages=[sumeds_enrich]`), which would
-otherwise fetch ontology packs; `test_run_with_enrichment.py` runs it over the same input, offline. It
-checks the spec's mechanics (joins, time rules, units, which rows become which events), not that the real
-release still matches the spec: only a run over the real files can do that, see "Summary statistics" in
-the README.
+`meds-extract-run spec=MOVER_EMR_only` over them with downloading disabled: the default spec without the
+flowsheet measurements, which `test_measurements.py` runs, checking that every other event is this
+build's. Driving it through the registered name rather than a path makes this test cover the entry-point
+registration too, and the pre-stage with it. It leaves out the spec's suMEDS enrichment stage
+(`skip_stages=[sumeds_enrich]`), which would otherwise fetch ontology packs; `test_run_with_enrichment.py`
+runs the default spec over the same input, offline. It checks the spec's mechanics (joins, time rules,
+units, which rows become which events), not that the real release still matches the spec: only a run over
+the real files can do that, see "Summary statistics" in the README.
 """
 
 from datetime import datetime, timedelta
@@ -21,8 +22,8 @@ from conftest import N_SUBJECTS, RAW_VERSION
 from meds import CodeMetadataSchema, DataSchema
 from sumeds.testing import dataset_metadata, read_codes, run_cli
 
-SPEC = "MOVER"
-CONFIG_FP = Path(__file__).parents[1] / "src" / "MOVER_MEDS" / "event_configs.yaml"
+SPEC = "MOVER_EMR_only"
+CONFIG_FP = Path(__file__).parents[1] / "src" / "MOVER_MEDS" / "event_configs_EMR_only.yaml"
 #: A Julian year, the year the spec uses to turn an age into a birth time.
 YEAR = timedelta(days=365.25)
 
@@ -96,6 +97,7 @@ def test_the_subjects_are_the_patients_of_patient_information(events: pl.DataFra
     assert sorted(splits["subject_id"]) == sorted(events["subject_id"].unique())
     # P[3] (subject 4): a stay whose surgery has only a date, a missing sex, a lab result without a unit.
     assert sorted(events.filter(pl.col("subject_id") == 4)["code"]) == [
+        "ANESTHESIA_TYPE//General",
         "ASA//2",
         "HOSPITAL_ADMISSION",
         "HOSPITAL_DISCHARGE//Home Routine",
@@ -160,6 +162,7 @@ def test_birth_is_the_first_admission_minus_the_age_and_half_a_year(events: pl.D
 def test_surgery_events(events: pl.DataFrame):
     first = events.filter(pl.col("operation_id") == "L01").sort("time", "code")
     assert first.select("time", "code").rows() == [
+        # The anesthesia type belongs to the anesthetic: it sits at the start of anesthesia.
         (datetime(2020, 1, 2, 8, 50), "ANESTHESIA//START"),
         (datetime(2020, 1, 2, 8, 50), "ANESTHESIA_TYPE//General"),
         (datetime(2020, 1, 2, 9, 0), "ASA//3"),
@@ -182,6 +185,11 @@ def test_surgery_events(events: pl.DataFrame):
         pytest.approx(171.45, abs=1e-3)
     ]  # 5' 7.5
     assert "ANESTHESIA_TYPE//UNK" in second["code"].to_list() and "ASA//2" in second["code"].to_list()
+    # Without a start of anesthesia, the anesthesia type sits at the entry to the operating room, and says so.
+    assert second.filter(pl.col("code") == "ANESTHESIA_TYPE//UNK").select("time", "text_value").rows() == [
+        (datetime(2020, 1, 5, 14, 0), "OR_ENTRY")
+    ]
+    assert second.filter(pl.col("code") == "ANESTHESIA//START").height == 0
     # A missing ASA class is UNK, the organ-procurement surgery is class 6, and "9' .999" is no height.
     assert of(events, 2, "ASA")["code"].to_list() == ["ASA//UNK", "ASA//6"]
     assert of(events, 3, "HEIGHT").height == 0 and of(events, 3, "WEIGHT").height == 0
@@ -194,16 +202,20 @@ def test_surgery_events(events: pl.DataFrame):
 
 def test_a_surgery_without_an_operating_room_time_falls_back_to_anesthesia_or_its_date(events: pl.DataFrame):
     surgery = "^(PRIMARY_PROCEDURE//|ASA//|PATIENT_CLASS//|HEIGHT$|WEIGHT$)"
-    # Subject 5: no operating-room time, but the start of anesthesia; subject 4 and 6: only the date, so
-    # the end of that day. Each event says which time it took.
+    # Subject 5: no operating-room time, but the start of anesthesia; subject 6: only the date, so the end
+    # of that day; subject 4: only the date, but discharged earlier that day, so the discharge. Each event
+    # says which time it took.
     for subject, time, note in (
         (5, datetime(2022, 5, 6, 10, 0), "ANESTHESIA_START"),
         (6, datetime(2022, 5, 6, 23, 59, 59), "SURGERY_DATE_END_OF_DAY"),
-        (4, datetime(2019, 12, 1, 23, 59, 59), "SURGERY_DATE_END_OF_DAY"),
+        (4, datetime(2019, 12, 1, 16, 0), "SURGERY_DATE_AT_DISCHARGE"),
     ):
         rows = events.filter((pl.col("subject_id") == subject) & pl.col("code").str.contains(surgery))
         assert rows.height == (3 if subject == 4 else 5)  # subject 4 has no height or weight
         assert set(rows.select("time", "text_value").rows()) == {(time, note)}
+        # The anesthesia type takes the same time, but at the start of anesthesia it needs no note.
+        anesthesia = of(events, subject, "ANESTHESIA_TYPE//").select("time", "text_value").rows()
+        assert anesthesia == [(time, None if note == "ANESTHESIA_START" else note)]
         assert set(rows["operation_id"]) == {"L04" if subject != 4 else "L09"}
         # No operating-room events without operating-room times.
         assert of(events, subject, "OR_").height == 0
@@ -241,7 +253,9 @@ def test_a_surgery_id_on_the_rows_of_two_patients_gives_each_row_its_events(even
         # Each row's surgery events are its own patient's, at that row's time.
         assert of(events, subject, "PRIMARY_PROCEDURE//HERNIA")["operation_id"].to_list() == ["L04"]
     assert of(events, 5, "ANESTHESIA//START")["time"].to_list() == [datetime(2022, 5, 6, 10, 0)]
-    assert of(events, 6, "ANESTHESIA").height == 0
+    # P[5]'s row has no anesthesia times: only its anesthesia type, at the surgery's (fallback) time.
+    assert of(events, 6, "ANESTHESIA//").height == 0
+    assert of(events, 6, "ANESTHESIA_TYPE//")["time"].to_list() == [datetime(2022, 5, 6, 23, 59, 59)]
 
 
 def test_a_date_without_a_time_of_day_sits_at_the_end_of_its_day(events: pl.DataFrame):

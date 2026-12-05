@@ -11,12 +11,20 @@ dataset.
 
 Subject ids are the ranks of the MRNs of `patient_information`, so patient `P[n]` below is subject
 `n + 1`. `ORPHAN` has rows in other tables only and is no subject, although its id sorts first.
+
+`patient_coding` and `patient_history` are read by the opt-in spec `MOVER_with_billing` only; the default
+spec runs over the same folder and ignores them. The default spec also reads the flowsheet archive, which
+`raw_dir` puts next to the `EPIC_EMR` folder (`write_flowsheet_archive`).
 """
 
+import io
+import tarfile
 from pathlib import Path
 
 import polars as pl
 import pytest
+
+from MOVER_MEDS import flowsheets as fs
 
 #: Twelve patients, so that each of the train, tuning and held-out splits gets at least one subject.
 P = [f"mrn{i:013d}" for i in range(1, 13)]
@@ -74,8 +82,9 @@ _INFO_ROWS = [
     _info("L01", P[0], "Home Routine", "1/2/20 8:05", "1/9/20 12:30", "7.2", "Yes", "70", "5' 7", "2560.0", "Female",
           "General", "3.0", "Severe Systemic Disease", "CABG", "1/2/20 9:00", "1/2/20 13:00", "1/2/20 8:50", "1/2/20 13:10",
           "1/2/20 0:00"),
+    # The second surgery has an operating-room time but no start of anesthesia.
     _info("L02", P[0], "Home Routine", "1/2/20 8:05", "1/9/20 12:30", "7.2", "No", "70", "5' 7.5", "2560.0", "Female",
-          None, "2.0", "Mild Systemic Disease", "WASHOUT", "1/5/20 14:00", "1/5/20 15:00", "1/5/20 13:50", "1/5/20 15:10",
+          None, "2.0", "Mild Systemic Disease", "WASHOUT", "1/5/20 14:00", "1/5/20 15:00", None, "1/5/20 15:10",
           "1/5/20 0:00"),
     # P[1]: dies in hospital at the age cap; a later stay of the same patient (organ procurement, ASA 6).
     # The anesthesia type has a blank after it, as some values of the release do.
@@ -90,8 +99,9 @@ _INFO_ROWS = [
     _info("L06", P[2], "Coroner", "7/1/22 6:00", "7/5/22 7:00", "4.0", None, "55", None, None, "Male",
           "General", "3.0", None, " TRACHEOSTOMY ", "7/2/22 12:00", "7/2/22 13:00", "7/2/22 11:50", "7/2/22 13:10",
           "7/2/22 0:00", " Hospital Inpatient Surgery "),
-    # P[3]: a stay whose surgery has no time but its date, a missing sex and no age (so no birth).
-    _info("L09", P[3], "Home Routine", "12/1/19 9:00", "12/2/19 9:00", "1.0", "No", None, None, None, None,
+    # P[3]: a same-day stay whose surgery has no time but its date (so its events sit at the discharge, before
+    # the end of the date), a missing sex and no age (so no birth).
+    _info("L09", P[3], "Home Routine", "12/1/19 9:00", "12/1/19 16:00", "0.3", "No", None, None, None, None,
           "General", "2.0", "Mild Systemic Disease", "HERNIA", None, None, None, None, "12/1/19 0:00",
           "Hospital Outpatient Surgery"),
     # P[4] and P[5]: one surgery id on the rows of two patients (each row gives its own events). P[4]'s row
@@ -112,6 +122,44 @@ _INFO_ROWS = [
               f"9/{i + 1}/22 9:00", f"9/{i + 1}/22 10:00", f"9/{i + 1}/22 8:50", f"9/{i + 1}/22 10:10", f"9/{i + 1}/22 0:00")
         for i in range(5)
     ],
+]  # fmt: skip
+
+#: `patient_coding`, read by the opt-in spec `MOVER_with_billing` only: billing codes, no time, no surgery.
+_CODING_ROWS = [
+    # P[0]: an ICD-10-CM code written twice with its name and once with the spreadsheet error, an ICD-10-PCS
+    # code, a CPT code (no code set) whose NAME is a revenue centre, from two sources, an HCPCS code named `#NAME?`.
+    (P[0], "3", "Final Diagnosis Primary Code Set", "Acute posthemorrhagic anemia", "ICD-10-CM", "D62"),
+    (P[0], "3", "Final Diagnosis Primary Code Set", "Acute posthemorrhagic anemia", "ICD-10-CM", "D62"),
+    (P[0], "3", "Final Diagnosis Primary Code Set", "#NAME?", "ICD-10-CM", "D62"),
+    (P[0], "11", "ICD Procedure Primary Code Set", "Respiratory Ventilation, Greater than 96 Consecutive Hours", "ICD-10-PCS", "5A1955Z"),
+    (P[0], "21", "Charge CPT Code", "MADE-UP REVENUE CENTRE", None, "99999"),
+    (P[0], "22", "Coding CPT Code", "MADE-UP REVENUE CENTRE", None, "99999"),
+    (P[0], "21", "Charge CPT Code", "#NAME?", None, "J9999"),
+    # P[1]: two stays; an external cause.
+    (P[1], "5", "External Cause of Injury Primary Code Set", "Unspecified fall, initial encounter", "ICD-10-CM", "W19.XXXA"),
+    # P[6]: a stay without a discharge time (no stay is emitted): at the last event of its surgery.
+    (P[6], "3", "Final Diagnosis Primary Code Set", "Acute appendicitis", "ICD-10-CM", "K35.80"),
+    # A row cut short (no code) and a patient who is not in patient_information: not converted.
+    (P[7], "3", "Final Di", None, None, None),
+    (ORPHAN, "3", "Final Diagnosis Primary Code Set", "Acute posthemorrhagic anemia", "ICD-10-CM", "D62"),
+]  # fmt: skip
+
+#: `patient_history`, read by the opt-in spec only: the diagnoses in the patient's record, no time.
+_HISTORY_ROWS = [
+    # P[0]: a code with two names (the more frequent one describes it), a diagnosis without a code, a code
+    # that has no ICD-9-CM shape.
+    (P[0], "428.0", "Heart failure"),
+    (P[0], "428.0", "Heart failure"),
+    (P[0], "428.0", "CHF"),
+    (P[0], None, "COVID-19"),
+    (P[0], "IMO0001", "Reserved"),
+    # P[3]: a stay whose surgery has no times; P[8]: a plain stay, the code under a third name.
+    (P[3], "401.9", "Hypertension"),
+    (P[8], "428.0", "Congestive heart failure"),
+    # P[6]: no stay is emitted, the code sits at the surgery's last event; a patient who is not in
+    # patient_information: not converted.
+    (P[6], "401.9", "Hypertension"),
+    (ORPHAN, "250.00", "Diabetes"),
 ]  # fmt: skip
 
 TABLES: dict[str, pl.DataFrame] = {
@@ -281,7 +329,52 @@ TABLES: dict[str, pl.DataFrame] = {
             ],
         }
     ),
+    "patient_coding": pl.DataFrame(
+        _CODING_ROWS,
+        schema=["MRN", "SOURCE_KEY", "SOURCE_NAME", "NAME", "REF_BILL_CODE_SET_NAME", "REF_BILL_CODE"],
+        orient="row",
+    ),
+    "patient_history": pl.DataFrame(_HISTORY_ROWS, schema=["mrn", "diagnosis_code", "dx_name"], orient="row"),
 }
+
+
+#: The synthetic flowsheet archive, `Epic_flowsheets_cleaned.tar.gz`, as the release lays it out (19 CSVs
+#: under `flowsheets_cleaned/`; here two). Its items are recorded for a handful of surgeries, below the
+#: default thresholds of the `mover_flowsheets` pre-stage, so a run of the registered default spec keeps no
+#: measurement; `test_measurements.py` runs a copy of the spec with thresholds for these patients.
+HEADER = ",LOG_ID,MRN,FLO_NAME,FLO_DISPLAY_NAME,RECORD_TYPE,RECORDED_TIME,MEAS_VALUE,UNITS"
+T0, T1 = "2020-01-02 08:00:00", "2020-01-02 09:00:00"
+
+
+def _patient_rows(log_id: str, mrn: str, t: str) -> list[list[str]]:
+    return [
+        [log_id, mrn, " Vital Signs", "SpO2 ", "PRE-OP", t, "98", "%"],
+        [log_id, mrn, "Vital Signs", "BP", "PRE-OP", t, "120/80", ""],
+        [log_id, mrn, "Vital Signs", "Temp", "PRE-OP", t, "98.6", ""],
+        [log_id, mrn, "Vital Signs", "O2 Device", "PRE-OP", t, "Nasal cannula", ""],
+        [log_id, mrn, "Complication/Disposition", "OR COMPLICATIONS", "POST-OP", t, "None", ""],
+    ]
+
+
+FLOWSHEETS = {
+    # P[0] (subject 1): two surgeries of one stay, so its rows are there twice; P[1] (subject 2) once.
+    "flowsheet_part1.csv": _patient_rows("L01", P[0], T0) + _patient_rows("L03", P[1], T0),
+    "flowsheet_part2.csv": _patient_rows("L02", P[0], T0)
+    + _patient_rows("L02", P[0], T1)
+    # A patient who is not in patient_information: no subject, no events.
+    + _patient_rows("L98", ORPHAN, T0),
+}
+
+
+def write_flowsheet_archive(fp: Path, flowsheets: dict[str, list[list[str]]] = FLOWSHEETS) -> Path:
+    """Write a synthetic `Epic_flowsheets_cleaned.tar.gz` of `flowsheets` (file name -> rows) to `fp`."""
+    with tarfile.open(fp, "w:gz") as tar:
+        for name, rows in flowsheets.items():
+            data = "\n".join([HEADER] + [",".join([str(i), *r]) for i, r in enumerate(rows)]).encode()
+            info = tarfile.TarInfo(f"{fs.FOLDER_NAME}/{name}")
+            info.size = len(data)
+            tar.addfile(info, io.BytesIO(data))
+    return fp
 
 
 def write_synthetic_input(root: Path) -> None:
@@ -293,6 +386,9 @@ def write_synthetic_input(root: Path) -> None:
 
 @pytest.fixture(scope="session")
 def raw_dir(tmp_path_factory) -> Path:
-    raw = tmp_path_factory.mktemp("raw") / "EPIC_EMR" / "EMR"
+    """The EMR folder of the synthetic release, with the flowsheet archive next to its EPIC_EMR folder."""
+    root = tmp_path_factory.mktemp("raw")
+    raw = root / "EPIC_EMR" / "EMR"
     write_synthetic_input(raw)
+    write_flowsheet_archive(root / fs.ARCHIVE_NAME)
     return raw

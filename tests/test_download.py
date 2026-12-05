@@ -1,11 +1,11 @@
 """The spec's download source, against a local stand-in for MOVER's download server.
 
 The server serves a synthetic `EPIC_EMR.tar.gz` (the tables of `conftest.py` in the archive's
-`EPIC_EMR/EMR/` layout, plus a file outside that folder) to requests with the right HTTP Basic
-credentials only, as `mover-download.ics.uci.edu` does. `MOVER_DOWNLOAD_URL` points the spec at it.
-The spec pins the SHA-256 of the real archive, so the tests run a copy of the spec that pins the
-synthetic archive's instead, and check that the packaged spec rejects the synthetic one. Nothing goes
-over the network.
+`EPIC_EMR/EMR/` layout, plus a file outside that folder) and a synthetic `Epic_flowsheets_cleaned.tar.gz`
+(the flowsheets of `conftest.py`) to requests with the right HTTP Basic credentials only, as
+`mover-download.ics.uci.edu` does. `MOVER_DOWNLOAD_URL` points the spec at it. The specs pin the SHA-256 of
+the real archives, so the tests run copies of the specs that pin the synthetic archives' instead, and check
+that the packaged spec rejects the synthetic one. Nothing goes over the network.
 """
 
 import base64
@@ -20,13 +20,18 @@ from pathlib import Path
 
 import polars as pl
 import pytest
-from conftest import N_SUBJECTS, RAW_VERSION, TABLES, write_synthetic_input
+from conftest import N_SUBJECTS, RAW_VERSION, TABLES, write_flowsheet_archive, write_synthetic_input
 from sumeds.testing import dataset_metadata, run_cli
+from test_measurements import spec_for_few_patients
+
+from MOVER_MEDS import flowsheets as fs
 
 SPEC_REF = "pkg://MOVER_MEDS.event_configs.yaml"
 CONFIG_FP = Path(__file__).parents[1] / "src" / "MOVER_MEDS" / "event_configs.yaml"
 #: The SHA-256 of the real archive, as the spec pins it.
 RELEASE_SHA256 = "1d86816cfc923da42041fcea94dbd364745849d6ea10663a08719aa9b344bf83"
+#: The SHA-256 of the real flowsheet archive, as the flowsheet specs pin it.
+FLOWSHEETS_SHA256 = "0fb69399f81ce7e45ef244485fee3f596e1151c3a40541676543700db16d1e68"
 #: A password with a colon: Basic auth splits at the first one only.
 USER, PASSWORD = "user", "pa:ss"
 
@@ -39,6 +44,7 @@ def basic(user: str, password: str) -> str:
 class Server:
     url: str
     sha256: str
+    flowsheets_sha256: str
     #: Paths of the successful GET requests, in order.
     downloads: list[str] = field(default_factory=list)
 
@@ -53,6 +59,7 @@ def server(tmp_path_factory) -> Iterator[Server]:
     archive = root / "EPIC_EMR.tar.gz"
     with tarfile.open(archive, "w:gz") as tar:
         tar.add(staging / "EPIC_EMR", arcname="EPIC_EMR")
+    flowsheets = write_flowsheet_archive(root / fs.ARCHIVE_NAME)
 
     expected = f"Basic {basic(USER, PASSWORD)}"
     downloads: list[str] = []
@@ -82,19 +89,36 @@ def server(tmp_path_factory) -> Iterator[Server]:
     thread = threading.Thread(target=httpd.serve_forever, daemon=True)
     thread.start()
     sha256 = hashlib.sha256(archive.read_bytes()).hexdigest()
-    yield Server(f"http://127.0.0.1:{httpd.server_address[1]}", sha256, downloads)
+    flowsheets_sha256 = hashlib.sha256(flowsheets.read_bytes()).hexdigest()
+    yield Server(f"http://127.0.0.1:{httpd.server_address[1]}", sha256, flowsheets_sha256, downloads)
     httpd.shutdown()
     thread.join()
 
 
+def _pinned_copy(server: Server, name: str, dest: Path) -> Path:
+    """A copy of the spec file `name` that pins the SHA-256s of the synthetic archives instead."""
+    text = CONFIG_FP.with_name(name).read_text()
+    assert text.count(RELEASE_SHA256) == 1
+    text = text.replace(RELEASE_SHA256, server.sha256)
+    if text.count(FLOWSHEETS_SHA256):
+        assert text.count(FLOWSHEETS_SHA256) == 1
+        text = text.replace(FLOWSHEETS_SHA256, server.flowsheets_sha256)
+    fp = dest / name
+    fp.write_text(text)
+    return fp
+
+
 @pytest.fixture(scope="module")
 def spec(server: Server, tmp_path_factory) -> Path:
-    """A copy of the spec that pins the SHA-256 of the synthetic archive instead of the real one's."""
-    text = CONFIG_FP.read_text()
-    assert text.count(RELEASE_SHA256) == 1
-    fp = tmp_path_factory.mktemp("spec") / "event_configs.yaml"
-    fp.write_text(text.replace(RELEASE_SHA256, server.sha256))
-    return fp
+    """A copy of the default spec that pins the synthetic archives, with thresholds for a few patients."""
+    root = tmp_path_factory.mktemp("spec")
+    pinned = _pinned_copy(server, "event_configs.yaml", root)
+    return spec_for_few_patients(pinned, root / "spec_for_few_patients.yaml")
+
+
+@pytest.fixture(scope="module")
+def emr_only_spec(server: Server, tmp_path_factory) -> Path:
+    return _pinned_copy(server, "event_configs_EMR_only.yaml", tmp_path_factory.mktemp("emr_only_spec"))
 
 
 def download(spec: Path | str, server: Server, dest: Path, auth: str, ok: bool = True):
@@ -111,10 +135,19 @@ def staged(dest: Path) -> set[str]:
     return {fp.name for fp in dest.iterdir() if not fp.name.startswith(".")}
 
 
-def test_the_download_stages_the_tables_of_the_emr_folder_only(spec: Path, server: Server, tmp_path: Path):
+def test_the_download_stages_the_emr_tables_and_the_flowsheet_archive(
+    spec: Path, server: Server, tmp_path: Path
+):
     download(spec, server, tmp_path, basic(USER, PASSWORD))
     # The tables land at the top of the download folder, which is the ETL's input; the file outside
-    # `EPIC_EMR/EMR` is not unpacked, and the archive is deleted.
+    # `EPIC_EMR/EMR` is not unpacked, and the EMR archive is deleted. The flowsheet archive stays packed,
+    # next to the tables, where the pre-stage looks for it.
+    assert staged(tmp_path) == {f"{name}.csv" for name in TABLES} | {fs.ARCHIVE_NAME}
+    assert fs.find_source(None, [tmp_path]) == tmp_path / fs.ARCHIVE_NAME
+
+
+def test_the_emr_only_spec_downloads_the_emr_tables_only(emr_only_spec: Path, server: Server, tmp_path: Path):
+    download(emr_only_spec, server, tmp_path, basic(USER, PASSWORD))
     assert staged(tmp_path) == {f"{name}.csv" for name in TABLES}
 
 
@@ -123,7 +156,7 @@ def test_a_second_download_fetches_nothing(spec: Path, server: Server, tmp_path:
     n_downloads = len(server.downloads)
     download(spec, server, tmp_path, basic(USER, PASSWORD))
     assert len(server.downloads) == n_downloads
-    assert staged(tmp_path) == {f"{name}.csv" for name in TABLES}
+    assert staged(tmp_path) == {f"{name}.csv" for name in TABLES} | {fs.ARCHIVE_NAME}
 
 
 def test_the_packaged_spec_rejects_an_archive_that_is_not_the_release(server: Server, tmp_path: Path):
@@ -153,17 +186,19 @@ def test_missing_credentials_name_the_variable(spec: Path, server: Server, tmp_p
 
 
 def test_the_etl_downloads_and_converts(spec: Path, server: Server, tmp_path: Path):
-    """`meds-extract-run` without `input_dir` downloads the release and converts it."""
+    """`meds-extract-run` without `input_dir` downloads the release and converts it: without
+    `MOVER_FLOWSHEETS`, the pre-stage finds the flowsheet archive the download staged."""
     output_dir = tmp_path / "MEDS_cohort"
     run_cli(
         "meds-extract-run",
         f"spec={spec}",
         f"output_dir={output_dir}",
         "skip_stages=[sumeds_enrich]",
-        env={"MOVER_DOWNLOAD_URL": server.url, "MOVER_AUTH": basic(USER, PASSWORD)},
+        env={"MOVER_DOWNLOAD_URL": server.url, "MOVER_AUTH": basic(USER, PASSWORD), "MOVER_FLOWSHEETS": ""},
     )
     events = pl.concat([pl.read_parquet(fp) for fp in sorted((output_dir / "data").rglob("*.parquet"))])
     assert events["subject_id"].n_unique() == N_SUBJECTS
+    assert events.filter(pl.col("code").str.starts_with("MEASUREMENT//")).height > 0
     # Run by path rather than by its registered name, the spec stamps the release without this package's
     # version (`e2e_synthetic_test.py` checks the registered run).
     assert dataset_metadata(output_dir)["dataset_version"].split(":")[0] == RAW_VERSION

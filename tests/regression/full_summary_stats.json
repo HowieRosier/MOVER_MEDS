@@ -1,0 +1,885 @@
+{
+  "code_metadata": {
+    "description_length": {
+      "mean": 239.466,
+      "n": 93741,
+      "quantiles": {
+        "p1": 28.0,
+        "p25": 211.0,
+        "p5": 133.0,
+        "p50": 267.0,
+        "p75": 278.0,
+        "p95": 296.0,
+        "p99": 312.0
+      },
+      "std": 63.1083
+    },
+    "n_codes": 93742,
+    "n_data_codes_missing_from_metadata": 0,
+    "n_metadata_codes_absent_from_data": 30787,
+    "n_with_description": 93741,
+    "n_with_parent_codes": 39047,
+    "ontology": {
+      "by_vocabulary": {
+        "ICD9CM": {
+          "keys_digest": "sha256:98e28f2d1133e4c3b4657e80151664a27ddf70acd6c8c61963817051c79f24d7",
+          "n_child_codes": 3448,
+          "n_distinct_keys": 5066,
+          "n_measurements": 80885,
+          "n_subjects": 32299,
+          "recognized": true
+        },
+        "LAB": {
+          "keys_digest": "sha256:9baad1a53aa22532a586ff1edd295909d3db008575a619087919871289a6c0cd",
+          "n_child_codes": 1696,
+          "n_distinct_keys": 1533,
+          "n_measurements": 10421598,
+          "n_subjects": 33249,
+          "numeric": {
+            "mean": 1425300.0,
+            "n_finite": 10391458,
+            "std": 3495830.0
+          },
+          "recognized": false
+        },
+        "LOINC": {
+          "keys_digest": "sha256:9baad1a53aa22532a586ff1edd295909d3db008575a619087919871289a6c0cd",
+          "n_child_codes": 3229,
+          "n_distinct_keys": 1533,
+          "n_measurements": 10421598,
+          "n_subjects": 33249,
+          "numeric": {
+            "mean": 1425300.0,
+            "n_finite": 10391458,
+            "std": 3495830.0
+          },
+          "recognized": true
+        },
+        "MEASUREMENT": {
+          "keys_digest": "sha256:6ecbc48ffa882969b3200fff987c19c790d1febce548b731e4d9430106103a28",
+          "n_child_codes": 119,
+          "n_distinct_keys": 119,
+          "n_measurements": 160111803,
+          "n_subjects": 38561,
+          "numeric": {
+            "mean": 49.7746,
+            "n_finite": 160111803,
+            "std": 118.375
+          },
+          "recognized": false
+        },
+        "MEDICATION_ADMINISTRATION": {
+          "keys_digest": "sha256:ee95c1e0bf197d3966449a5a2e9911cbe3529e71dc260ca27b4035a45ab1828c",
+          "n_child_codes": 32251,
+          "n_distinct_keys": 29135,
+          "n_measurements": 9477475,
+          "n_subjects": 38563,
+          "numeric": {
+            "mean": 1057.59,
+            "n_finite": 7489833,
+            "std": 23903.3
+          },
+          "recognized": false
+        }
+      },
+      "coverage": {
+        "frac_measurements_mapped": 0.635411,
+        "frac_observed_codes_with_parents": 0.595886,
+        "n_measurements_mapped": 180091761,
+        "n_measurements_unmapped": 103333885,
+        "n_observed_codes": 62955,
+        "n_observed_codes_with_parents": 37514,
+        "n_observed_codes_without_parents": 25441
+      },
+      "n_codes_in_multiple_vocabularies": 1696,
+      "n_codes_with_parents": 39047,
+      "n_distinct_parents": 37386,
+      "n_parent_links": 45982,
+      "n_parents_without_vocabulary": 0,
+      "n_vocabularies": 5,
+      "n_vocabularies_recognized": 2,
+      "parents_per_code": {
+        "mean": 0.490517,
+        "n": 93742,
+        "quantiles": {
+          "p1": 0.0,
+          "p25": 0.0,
+          "p5": 0.0,
+          "p50": 0.0,
+          "p75": 1.0,
+          "p95": 2.0,
+          "p99": 3.0
+        },
+        "std": 0.661207
+      },
+      "present": true,
+      "vocabularies_per_code": {
+        "mean": 0.434629,
+        "n": 93742,
+        "quantiles": {
+          "p1": 0.0,
+          "p25": 0.0,
+          "p5": 0.0,
+          "p50": 0.0,
+          "p75": 1.0,
+          "p95": 1.0,
+          "p99": 2.0
+        },
+        "std": 0.530956
+      }
+    },
+    "present": true,
+    "vocabulary_digest": "sha256:2343084dc661b73352d73e0f3aadc62b7c096bd5ef32421d764548515ebc42bb"
+  },
+  "codes": {
+    "concentration": {
+      "frac_measurements_in_top_10": 0.358944,
+      "frac_measurements_in_top_100": 0.895204,
+      "frac_measurements_in_top_1000": 0.977216,
+      "n_codes_covering_50pct": 15,
+      "n_codes_covering_90pct": 110,
+      "n_codes_covering_99pct": 2370
+    },
+    "digests": {
+      "alphabetical": "sha256:e9cb8d786a6b6e63c77c708efba657e9e7577c17e8ee56e66cf47526aa2e3073",
+      "by_measurement_frequency": "sha256:98e8be5eec85d40f2d3496df84fe352831c79ffdf0606c9e6c7ba7fff835e407",
+      "by_subject_frequency": "sha256:e38c7478078c8faf809a7009f5b45201f06d0b9da4df0745ce5e417fa62b25cb",
+      "numeric_moments": {
+        "digest": "sha256:6c0862763988fde4cd579811b80a68a1e1a3c47101c2ebec32e68893d094bab4",
+        "n_codes": 4832
+      },
+      "thresholded": {
+        "100": {
+          "alphabetical": "sha256:ba30a16463ef10d0cee963b984fd0f0cd7565cdada1b3f3d1a5cab3234bce465",
+          "by_measurement_frequency": "sha256:e1c7ad85f792f56dbf2f09c329272926a9e48569622157c28a10a46d1d8ffc8a",
+          "by_subject_frequency": "sha256:1a5b7ae901c43f1b082ae3e38b4e449f06f8ad542308ec82010c48b1a9930407",
+          "n_codes": 6458
+        },
+        "1000": {
+          "alphabetical": "sha256:bd7cc367717153d93dbeeda5e1d341c20b458f8951abdbcd776f3acd38671c75",
+          "by_measurement_frequency": "sha256:1056d3e4c5fd361d2a30de006d3958d7a2dd33a2170dbb2eb0982c3b74e628d0",
+          "by_subject_frequency": "sha256:8874109e3075add06acb56a3a0d4328afb1bd19ccb5bf85bb5f4fcf335c5818e",
+          "n_codes": 1726
+        },
+        "20": {
+          "alphabetical": "sha256:0a7f9b38f5647abdef90d39a674f3eb05a0a9d6cf31aa8ea4bda91ffac170afa",
+          "by_measurement_frequency": "sha256:541ec0234bce239ec5d057f7af974890c368ff1ba9f3f57c7d2d3fce8adcc3e3",
+          "by_subject_frequency": "sha256:75244bd495bbf9d4c36f6f9c92412df0ab3492a0c043723f1e794f4de2cefd4a",
+          "n_codes": 14354
+        }
+      }
+    },
+    "n_codes_below_min_cell_size": 48601,
+    "n_unique_codes": 62955,
+    "occurrence": {
+      "n_measurements": {
+        "mean": 4502.04,
+        "n": 62955,
+        "quantiles": {
+          "p1": 1.0,
+          "p25": 1.0,
+          "p5": 1.0,
+          "p50": 4.0,
+          "p75": 25.0,
+          "p95": 744.3,
+          "p99": 12518.0
+        },
+        "std": 178382.0
+      },
+      "n_subjects": {
+        "mean": 224.417,
+        "n": 62955,
+        "quantiles": {
+          "p1": 1.0,
+          "p25": 1.0,
+          "p5": 1.0,
+          "p50": 3.0,
+          "p75": 16.0,
+          "p95": 373.3,
+          "p99": 4471.46
+        },
+        "std": 1886.62
+      }
+    }
+  },
+  "config": {
+    "code_metadata_only_digests": true,
+    "dataset_digest": "files",
+    "digest_subject_thresholds": [
+      20,
+      100,
+      1000
+    ],
+    "emit_ontology_keys": false,
+    "min_cell_size": 20,
+    "min_numeric_cell_size": 20,
+    "moment_digest_sig_digits": 6,
+    "numeric_detail": "moments",
+    "quantiles": [
+      0.01,
+      0.05,
+      0.25,
+      0.5,
+      0.75,
+      0.95,
+      0.99
+    ]
+  },
+  "counts": {
+    "n_events": 21984784,
+    "n_measurements": 283425646,
+    "n_static_measurements": 39683,
+    "n_subjects": 39683,
+    "n_subjects_with_birth": 39683,
+    "n_subjects_with_death": 430,
+    "n_subjects_with_static": 39683,
+    "n_unique_codes": 62955,
+    "numeric": {
+      "mean": 55925.2,
+      "n_finite": 265289368,
+      "n_infinite": 0,
+      "n_nan": 0,
+      "n_negative": 3282,
+      "n_present": 265289368,
+      "n_zero": 25437333,
+      "std": 745088.0
+    },
+    "quality": {
+      "n_empty_code": 0,
+      "n_null_code": 0,
+      "n_null_subject_id": 0
+    }
+  },
+  "dataset": {
+    "created_at": "2026-12-05T17:01:56.204056+00:00",
+    "dataset_name": "MOVER",
+    "dataset_version": "EPIC_EMR-2024-01-20:0.5.0",
+    "description_uri": "https://mover.ics.uci.edu/",
+    "etl_name": "MEDS_transforms",
+    "etl_version": "0.7.3",
+    "license": "MOVER data use agreement (UCI-OR Data UCI Agreement, https://mover.ics.uci.edu/download.html)",
+    "meds_version": "0.4.1",
+    "other_extension_columns": [
+      "source_block"
+    ],
+    "present": true,
+    "raw_source_id_columns": [
+      "operation_id"
+    ],
+    "sumeds_enrichment": {
+      "athena": false,
+      "coverage": {
+        "codes": 93742,
+        "described": [
+          90293,
+          93741
+        ],
+        "with_parent_codes": [
+          35599,
+          39047
+        ]
+      },
+      "enriched": true,
+      "enriched_at": "2026-12-05T17:02:33Z",
+      "ontology_source": "rvandewater/sumeds-ontologies@v0.2.0",
+      "options": {
+        "child_codes": false,
+        "child_depth": 3,
+        "exclude_self_parent_code": false,
+        "loinc_hierarchy": false,
+        "packs": true,
+        "parent_codes": true,
+        "sibling_codes": false
+      },
+      "rules": "MOVER",
+      "rules_sha256": "ff8bdeba78a32576540926696dd4ef0f4733d35bbd0f85410b7846e1d716a6d5",
+      "sumeds_version": "0.6.11"
+    }
+  },
+  "dataset_digest": {
+    "by_file": {
+      "data/held_out/0.parquet": "sha256:d19fbb7b347f2fef6735b025b01b03ab297be9a114f0d1cb8d13f46a7919af6e",
+      "data/held_out/1.parquet": "sha256:15c47893581fb86c5c02597b64406fb5afb77d500c09d3d1793821a5853843bd",
+      "data/held_out/2.parquet": "sha256:137ac2e46f35ad8b5b2a7e21f919f9f117da70588cf74e4fbe66e73d6d191f41",
+      "data/held_out/3.parquet": "sha256:2de1d5243fb5f664894a5f61377568a6e48beb781443c58aae6a5512496f0d8a",
+      "data/train/0.parquet": "sha256:784b08e476f5167f5df897b8eb36f17e782b9a0b4728a0334f8ef896d31d93dd",
+      "data/train/1.parquet": "sha256:5d2e0d614e1ffb65c778e7a34d0a5d315f252a3951be93a0cd683b88a3382061",
+      "data/train/10.parquet": "sha256:c1a8897df3127a39e8a4f4f3680718288f6de640e589c86172b5a03e977d6f95",
+      "data/train/11.parquet": "sha256:845e4ab0b60db4e79a5217386c253ca372ed68333f5377e07e5ca3fb18b24924",
+      "data/train/12.parquet": "sha256:d7f40b40230cfe72480a587be91f44a6aaca32beb51da85896fcdf9c24af278a",
+      "data/train/13.parquet": "sha256:f620da55ed89063ab4c8987598704d86e22fe76c0ccf68180a1c487f34bf2ff5",
+      "data/train/14.parquet": "sha256:5290f9f77bf470cd63a3ab71c7029696b7ac44516a058902be35cdece7140266",
+      "data/train/15.parquet": "sha256:c4c7273fd32ea6c765321c2254dcf16492e808488f50e963d80deb3518f859fe",
+      "data/train/16.parquet": "sha256:977cb2ace38069a2c037d886bd908bfd8f295c28a46248d95dc871813221ab51",
+      "data/train/17.parquet": "sha256:2b3c52a3b5a7f92a3724cbb9ac70e1a2efacc9538fcdde8473712be3c4c373f3",
+      "data/train/18.parquet": "sha256:e1622737e0380c4e543334642b86c8f7492ad4784d83f83b2dba403cf43c92cd",
+      "data/train/19.parquet": "sha256:84c1d6d37f76247c095facfae0ef8ca00a606a3bff31d24bf81238d57a6dc5b7",
+      "data/train/2.parquet": "sha256:5951ee8ab6de36fc40e159e6d9c51d323c69e847521a09b72f51c6683b6026b9",
+      "data/train/20.parquet": "sha256:0043acecb444a0b747becfdd7bf556779f8e756befd68a76a7152a3986ad5f3b",
+      "data/train/21.parquet": "sha256:ecc9b7b7d7c99264eebedf933cefebb8aa0398622dca841c27234dd684b47b19",
+      "data/train/22.parquet": "sha256:f2c6455d1df9c63b2c532462a2fc420af245396091f8d436d8343515d0771ecb",
+      "data/train/23.parquet": "sha256:14352f856773cd6755ba739ed1a90a27bf4ee06b702107866271099860d4c43e",
+      "data/train/24.parquet": "sha256:d110a3ccd427481a2cfc0df5bfcd203984f05f483b8557b48841b5c53019185b",
+      "data/train/25.parquet": "sha256:e3fa47fa2ae186b98f5988f1c25413e1816367912b01131e354c74c9b6349b22",
+      "data/train/26.parquet": "sha256:6fa1c70deeec93e9c750a8f4170b552fd6c430f859cce836c323175df795f797",
+      "data/train/27.parquet": "sha256:6e66908ca9dca29c0e2a6ab5645f16e53b6660f469852a3722085dacf5884d53",
+      "data/train/28.parquet": "sha256:700d0f630fdcb3ff4c23c529deca14a111378582ca0f1faf502cb3d8f949ecd3",
+      "data/train/29.parquet": "sha256:1cf4aa0e3435449e2aa60c6f5dbff2186d10f9882dab2d2b8906a2cab9ba5101",
+      "data/train/3.parquet": "sha256:eccd1b4d911d3ec7bd7ab2f4a96f88209cf9d2634e7099afde8e9297fb389be6",
+      "data/train/30.parquet": "sha256:060d5d9fbf141863799d3b3a299ba4bad5e06138495d7a59fa9c2e47e7faa946",
+      "data/train/31.parquet": "sha256:84b0b311863ddc19fda7d55a79eaa5b58c588eed051f63670b52124a3b70b200",
+      "data/train/4.parquet": "sha256:6786d374bc3385f1f6d54034d2f4593c695a556dfbbffa49e79ba7318caa7b75",
+      "data/train/5.parquet": "sha256:5839e7544397e48c9831bc0d3b1246e7dcdf3e59f51ac92ceeeea0ceed7698ac",
+      "data/train/6.parquet": "sha256:0c971e25cfa6d9437dd15c64af4af2a3969320800537faab97b86102e42f4342",
+      "data/train/7.parquet": "sha256:37d7e51d055cf0bf633ca1efb31dfc7dceea66442b7fe0edbf92099ebc2267d5",
+      "data/train/8.parquet": "sha256:65ee3801cbc2fcbbc493275d2a3cafa964ece53ef4091b0562a9b82a3d820e2d",
+      "data/train/9.parquet": "sha256:ac58088728a5ef72b018dec997b01b81ef4d56b860e1afd0b0b9003c78093bf7",
+      "data/tuning/0.parquet": "sha256:6487573ee3a4793d5c0daef375296fccd598574690e3c980e0edacba4d013f6c",
+      "data/tuning/1.parquet": "sha256:519d6a2541f8d15ec34201fb4a267552b7c808214d50382d5fd0df86b3e0c184",
+      "data/tuning/2.parquet": "sha256:9626066f4b1d3733a627b113ed176af1b445dbc85885cb70f5a351a9334a2414",
+      "data/tuning/3.parquet": "sha256:0327cff46187662a1d1ab5191d35376b1d2bf647dd8a91d3f81e9f50e96aa214",
+      "metadata/codes.parquet": "sha256:e97fe2a4445dad3dfc30388e09cf5206b170b983f5a1edb9fb9e2210373ef342",
+      "metadata/dataset.json": "sha256:806646486d00d4cbb882253f7f034ea932d5ff304365ebfca8714f1f86b6d1ba",
+      "metadata/subject_splits.parquet": "sha256:ac27850a12f094d735d8930c48145289448f21092f7bf97bc359817f1e6f7a43"
+    },
+    "code_metadata": "sha256:b691d67760ebb7c0a51be6f592f0122994eb5c31051ed7ccd975643b77b9bcee",
+    "combined": "sha256:ee07417531009984edfe626e81da84523f0ff6150f87178c55a799e17564ed6d",
+    "data": {
+      "digest": "sha256:d678eded6f1bb851a7e0b8520d9eaaede23fc041800ea0d1a72942792d18d751",
+      "n_files": 40
+    },
+    "dataset_metadata": "sha256:838e3a363a4a4555a7477a853c58cd43b121cd45be211b3c7ab0d47220933675",
+    "method": "files",
+    "n_files": 43,
+    "subject_splits": "sha256:ddcd63a1c1700c3dcecaae2de763922e74973149077e75be3beb88a9d0a1ce03"
+  },
+  "extracted_at": "2026-12-05T17:03:30.289260",
+  "layout": {
+    "code_metadata_columns": {
+      "code": "String",
+      "code_template": "String",
+      "concept_code": "String",
+      "concept_id": "Int64",
+      "description": "String",
+      "domain_id": "String",
+      "parent_codes": "List(String)",
+      "parent_names": "Map(String, String)",
+      "standard_concept": "String",
+      "unit": "String",
+      "unit_source_value": "String",
+      "vocabulary_id": "String"
+    },
+    "column_dtype_conflicts": {},
+    "column_presence": {
+      "code": 40,
+      "numeric_value": 40,
+      "operation_id": 40,
+      "source_block": 40,
+      "subject_id": 40,
+      "text_value": 40,
+      "time": 40
+    },
+    "data_columns": {
+      "code": "String",
+      "numeric_value": "Float32",
+      "operation_id": "String",
+      "source_block": "String",
+      "subject_id": "Int64",
+      "text_value": "String",
+      "time": "Datetime(time_unit='us', time_zone=None)"
+    },
+    "extra_data_columns": [
+      "operation_id",
+      "source_block",
+      "text_value"
+    ],
+    "has_code_metadata": true,
+    "has_dataset_metadata": true,
+    "has_subject_splits": true,
+    "missing_core_columns": [],
+    "n_data_shards": 40,
+    "shard_names": [
+      "held_out/0",
+      "held_out/1",
+      "held_out/2",
+      "held_out/3",
+      "train/0",
+      "train/1",
+      "train/10",
+      "train/11",
+      "train/12",
+      "train/13",
+      "train/14",
+      "train/15",
+      "train/16",
+      "train/17",
+      "train/18",
+      "train/19",
+      "train/2",
+      "train/20",
+      "train/21",
+      "train/22",
+      "train/23",
+      "train/24",
+      "train/25",
+      "train/26",
+      "train/27",
+      "train/28",
+      "train/29",
+      "train/3",
+      "train/30",
+      "train/31",
+      "train/4",
+      "train/5",
+      "train/6",
+      "train/7",
+      "train/8",
+      "train/9",
+      "tuning/0",
+      "tuning/1",
+      "tuning/2",
+      "tuning/3"
+    ],
+    "shard_names_digest": "sha256:4749b140a776afd534689fff1e601ae7453a12202979b30fed7ac65cb842f0be"
+  },
+  "meds_summary_stats_version": "0.0.4",
+  "per_subject": {
+    "measurements_per_day": {
+      "mean": 330.878,
+      "n": 39683,
+      "quantiles": {
+        "p1": 2.29928,
+        "p25": 44.8583,
+        "p5": 7.44777,
+        "p50": 133.368,
+        "p75": 395.68,
+        "p95": 1309.73,
+        "p99": 2308.31
+      },
+      "std": 504.573
+    },
+    "n_events": {
+      "mean": 554.01,
+      "n": 39683,
+      "quantiles": {
+        "p1": 7.0,
+        "p25": 179.0,
+        "p5": 45.0,
+        "p50": 333.0,
+        "p75": 623.0,
+        "p95": 1765.0,
+        "p99": 3802.0
+      },
+      "std": 785.499
+    },
+    "n_measurements": {
+      "mean": 7142.24,
+      "n": 39683,
+      "quantiles": {
+        "p1": 16.0,
+        "p25": 2419.5,
+        "p5": 222.0,
+        "p50": 4774.0,
+        "p75": 8698.0,
+        "p95": 21679.6,
+        "p99": 40882.6
+      },
+      "std": 8508.83
+    },
+    "n_unique_codes": {
+      "mean": 356.026,
+      "n": 39683,
+      "quantiles": {
+        "p1": 16.0,
+        "p25": 202.0,
+        "p5": 105.0,
+        "p50": 302.0,
+        "p75": 443.0,
+        "p95": 800.0,
+        "p99": 1164.18
+      },
+      "std": 226.601
+    },
+    "span_days": {
+      "mean": 20233.8,
+      "n": 39683,
+      "quantiles": {
+        "p1": 7342.34,
+        "p25": 15157.7,
+        "p5": 8984.28,
+        "p50": 21003.5,
+        "p75": 25311.4,
+        "p95": 30153.6,
+        "p99": 33055.9
+      },
+      "std": 6517.23
+    }
+  },
+  "splits": {
+    "by_split": {
+      "held_out": {
+        "n_measurements": 28077052,
+        "n_subjects": 3969
+      },
+      "train": {
+        "n_measurements": 227185410,
+        "n_subjects": 31746
+      },
+      "tuning": {
+        "n_measurements": 28163184,
+        "n_subjects": 3968
+      }
+    },
+    "n_splits": 3,
+    "n_subjects_in_data_without_split": 0,
+    "n_subjects_in_splits_without_data": 0,
+    "present": true
+  },
+  "stats_schema_version": 2,
+  "time": {
+    "by_year": {
+      "1928": {
+        "n_measurements": 52,
+        "n_subjects": 52
+      },
+      "1929": {
+        "n_measurements": 123,
+        "n_subjects": 123
+      },
+      "1930": {
+        "n_measurements": 155,
+        "n_subjects": 155
+      },
+      "1931": {
+        "n_measurements": 178,
+        "n_subjects": 178
+      },
+      "1932": {
+        "n_measurements": 189,
+        "n_subjects": 189
+      },
+      "1933": {
+        "n_measurements": 182,
+        "n_subjects": 182
+      },
+      "1934": {
+        "n_measurements": 199,
+        "n_subjects": 199
+      },
+      "1935": {
+        "n_measurements": 217,
+        "n_subjects": 217
+      },
+      "1936": {
+        "n_measurements": 240,
+        "n_subjects": 240
+      },
+      "1937": {
+        "n_measurements": 291,
+        "n_subjects": 291
+      },
+      "1938": {
+        "n_measurements": 349,
+        "n_subjects": 349
+      },
+      "1939": {
+        "n_measurements": 343,
+        "n_subjects": 343
+      },
+      "1940": {
+        "n_measurements": 410,
+        "n_subjects": 410
+      },
+      "1941": {
+        "n_measurements": 445,
+        "n_subjects": 445
+      },
+      "1942": {
+        "n_measurements": 489,
+        "n_subjects": 489
+      },
+      "1943": {
+        "n_measurements": 537,
+        "n_subjects": 537
+      },
+      "1944": {
+        "n_measurements": 548,
+        "n_subjects": 548
+      },
+      "1945": {
+        "n_measurements": 548,
+        "n_subjects": 548
+      },
+      "1946": {
+        "n_measurements": 679,
+        "n_subjects": 679
+      },
+      "1947": {
+        "n_measurements": 714,
+        "n_subjects": 714
+      },
+      "1948": {
+        "n_measurements": 721,
+        "n_subjects": 721
+      },
+      "1949": {
+        "n_measurements": 720,
+        "n_subjects": 720
+      },
+      "1950": {
+        "n_measurements": 734,
+        "n_subjects": 734
+      },
+      "1951": {
+        "n_measurements": 757,
+        "n_subjects": 757
+      },
+      "1952": {
+        "n_measurements": 778,
+        "n_subjects": 778
+      },
+      "1953": {
+        "n_measurements": 836,
+        "n_subjects": 836
+      },
+      "1954": {
+        "n_measurements": 853,
+        "n_subjects": 853
+      },
+      "1955": {
+        "n_measurements": 819,
+        "n_subjects": 819
+      },
+      "1956": {
+        "n_measurements": 877,
+        "n_subjects": 877
+      },
+      "1957": {
+        "n_measurements": 873,
+        "n_subjects": 873
+      },
+      "1958": {
+        "n_measurements": 888,
+        "n_subjects": 888
+      },
+      "1959": {
+        "n_measurements": 904,
+        "n_subjects": 904
+      },
+      "1960": {
+        "n_measurements": 884,
+        "n_subjects": 884
+      },
+      "1961": {
+        "n_measurements": 792,
+        "n_subjects": 792
+      },
+      "1962": {
+        "n_measurements": 834,
+        "n_subjects": 834
+      },
+      "1963": {
+        "n_measurements": 813,
+        "n_subjects": 813
+      },
+      "1964": {
+        "n_measurements": 744,
+        "n_subjects": 744
+      },
+      "1965": {
+        "n_measurements": 764,
+        "n_subjects": 764
+      },
+      "1966": {
+        "n_measurements": 724,
+        "n_subjects": 724
+      },
+      "1967": {
+        "n_measurements": 662,
+        "n_subjects": 662
+      },
+      "1968": {
+        "n_measurements": 620,
+        "n_subjects": 620
+      },
+      "1969": {
+        "n_measurements": 656,
+        "n_subjects": 656
+      },
+      "1970": {
+        "n_measurements": 662,
+        "n_subjects": 662
+      },
+      "1971": {
+        "n_measurements": 609,
+        "n_subjects": 609
+      },
+      "1972": {
+        "n_measurements": 622,
+        "n_subjects": 622
+      },
+      "1973": {
+        "n_measurements": 534,
+        "n_subjects": 534
+      },
+      "1974": {
+        "n_measurements": 534,
+        "n_subjects": 534
+      },
+      "1975": {
+        "n_measurements": 514,
+        "n_subjects": 514
+      },
+      "1976": {
+        "n_measurements": 546,
+        "n_subjects": 546
+      },
+      "1977": {
+        "n_measurements": 510,
+        "n_subjects": 510
+      },
+      "1978": {
+        "n_measurements": 524,
+        "n_subjects": 524
+      },
+      "1979": {
+        "n_measurements": 489,
+        "n_subjects": 489
+      },
+      "1980": {
+        "n_measurements": 559,
+        "n_subjects": 559
+      },
+      "1981": {
+        "n_measurements": 546,
+        "n_subjects": 546
+      },
+      "1982": {
+        "n_measurements": 573,
+        "n_subjects": 573
+      },
+      "1983": {
+        "n_measurements": 519,
+        "n_subjects": 519
+      },
+      "1984": {
+        "n_measurements": 509,
+        "n_subjects": 509
+      },
+      "1985": {
+        "n_measurements": 518,
+        "n_subjects": 518
+      },
+      "1986": {
+        "n_measurements": 518,
+        "n_subjects": 518
+      },
+      "1987": {
+        "n_measurements": 504,
+        "n_subjects": 504
+      },
+      "1988": {
+        "n_measurements": 498,
+        "n_subjects": 498
+      },
+      "1989": {
+        "n_measurements": 490,
+        "n_subjects": 490
+      },
+      "1990": {
+        "n_measurements": 496,
+        "n_subjects": 496
+      },
+      "1991": {
+        "n_measurements": 472,
+        "n_subjects": 472
+      },
+      "1992": {
+        "n_measurements": 449,
+        "n_subjects": 449
+      },
+      "1993": {
+        "n_measurements": 423,
+        "n_subjects": 423
+      },
+      "1994": {
+        "n_measurements": 443,
+        "n_subjects": 443
+      },
+      "1995": {
+        "n_measurements": 402,
+        "n_subjects": 402
+      },
+      "1996": {
+        "n_measurements": 368,
+        "n_subjects": 368
+      },
+      "1997": {
+        "n_measurements": 342,
+        "n_subjects": 342
+      },
+      "1998": {
+        "n_measurements": 322,
+        "n_subjects": 322
+      },
+      "1999": {
+        "n_measurements": 295,
+        "n_subjects": 295
+      },
+      "2000": {
+        "n_measurements": 278,
+        "n_subjects": 278
+      },
+      "2001": {
+        "n_measurements": 212,
+        "n_subjects": 212
+      },
+      "2002": {
+        "n_measurements": 141,
+        "n_subjects": 141
+      },
+      "2003": {
+        "n_measurements": 77,
+        "n_subjects": 77
+      },
+      "2004": {
+        "n_measurements": 29,
+        "n_subjects": 29
+      },
+      "2017": {
+        "n_measurements": 94027,
+        "n_subjects": 106
+      },
+      "2018": {
+        "n_measurements": 9657669,
+        "n_subjects": 3137
+      },
+      "2019": {
+        "n_measurements": 44331259,
+        "n_subjects": 9451
+      },
+      "2020": {
+        "n_measurements": 70122639,
+        "n_subjects": 11460
+      },
+      "2021": {
+        "n_measurements": 72689846,
+        "n_subjects": 11707
+      },
+      "2022": {
+        "n_measurements": 71123315,
+        "n_subjects": 11455
+      },
+      "2023": {
+        "n_measurements": 15327521,
+        "n_subjects": 2672
+      },
+      "<suppressed>": {
+        "n_measurements": 19,
+        "n_years": 6
+      }
+    },
+    "n_measurements_with_time": 283385963,
+    "n_years_observed": 90
+  }
+}

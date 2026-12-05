@@ -7,6 +7,8 @@ a new code that ends in a unit is a conscious change here. `require_unit_in_code
 every unit a row records is in its code.
 """
 
+from typing import ClassVar
+
 from sumeds.testing.contracts import UnitComponentContract
 
 
@@ -17,3 +19,10 @@ class TestUnitComponents(UnitComponentContract):
         "patient_medications/medication_administration",
     )
     require_unit_in_code = True
+    # A flowsheet code ends in the unit as recorded (`UNK` where EPIC stores none); its `unit` is the unit
+    # the item is known to be in (temperature in degF, weight in ounces, ...), so that suMEDS can normalise
+    # it. The flowsheet pre-stage gives every row of an item the same `UNIT`, so a code has one unit.
+    ignored_events: ClassVar = {
+        "flowsheets/measurement": "a unit implied per item where the code has UNK (implied_unit)",
+        "flowsheets/measurement_part": "the unit is implied per item where the code has UNK (mmHg)",
+    }
