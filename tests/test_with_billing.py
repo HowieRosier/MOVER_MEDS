@@ -34,7 +34,7 @@ NEW = pl.col("code").str.starts_with(NEW_PREFIXES[0]) | pl.col("code").str.start
 RECORD_END = {
     1: datetime(2020, 1, 9, 12, 30),
     2: datetime(2021, 3, 9, 20, 0),  # the second of two stays
-    4: datetime(2019, 12, 2, 9, 0),
+    4: datetime(2019, 12, 1, 23, 59, 59),  # a same-day stay: the end of its surgery's date
     9: datetime(2022, 9, 5, 15, 0),
 }
 
@@ -161,11 +161,13 @@ def test_the_events_of_the_two_tables(opt_in_output: Path):
         (4, "DIAGNOSIS_HISTORY//ICD//9CM//401.9"),
         (9, "DIAGNOSIS_HISTORY//ICD//9CM//428.0"),
     ]  # not: the patient without a record end (subject 7), the row without a code, ORPHAN
-    # Each at the end of the subject's hospital record: here the subject's last HOSPITAL_DISCHARGE event.
+    # Each at the end of the subject's hospital record: the subject's last HOSPITAL_DISCHARGE event, or for
+    # subject 4 the end of the date of a surgery on the day of the discharge.
     assert {(s, t) for s, t in new.select("subject_id", "time").rows()} == set(RECORD_END.items())
     discharges = events.filter(pl.col("code").str.starts_with("HOSPITAL_DISCHARGE//"))
     last = dict(discharges.group_by("subject_id").agg(pl.col("time").max()).rows())
-    assert all(last[s] == t for s, t in RECORD_END.items())
+    assert all(last[s] == t for s, t in RECORD_END.items() if s != 4)
+    assert last[4] < RECORD_END[4]
     # No value, no surgery, never visit diagnoses' codes.
     assert new["text_value"].null_count() == new["numeric_value"].null_count() == new.height
     assert new["operation_id"].null_count() == new.height

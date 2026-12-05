@@ -93,8 +93,9 @@ _INFO_ROWS = [
     _info("L06", P[2], "Coroner", "7/1/22 6:00", "7/5/22 7:00", "4.0", None, "55", None, None, "Male",
           "General", "3.0", None, " TRACHEOSTOMY ", "7/2/22 12:00", "7/2/22 13:00", "7/2/22 11:50", "7/2/22 13:10",
           "7/2/22 0:00", " Hospital Inpatient Surgery "),
-    # P[3]: a stay whose surgery has no time but its date, a missing sex and no age (so no birth).
-    _info("L09", P[3], "Home Routine", "12/1/19 9:00", "12/2/19 9:00", "1.0", "No", None, None, None, None,
+    # P[3]: a same-day stay whose surgery has no time but its date (so its events sit at the discharge, before
+    # the end of the date), a missing sex and no age (so no birth).
+    _info("L09", P[3], "Home Routine", "12/1/19 9:00", "12/1/19 16:00", "0.3", "No", None, None, None, None,
           "General", "2.0", "Mild Systemic Disease", "HERNIA", None, None, None, None, "12/1/19 0:00",
           "Hospital Outpatient Surgery"),
     # P[4] and P[5]: one surgery id on the rows of two patients (each row gives its own events). P[4]'s row

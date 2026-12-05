@@ -205,8 +205,12 @@ def test_no_event_time_is_a_bare_date_column():
     assert cols["_p_end"] == "set_time($p_t, 23:59:59)" and cols["_r_end"] == "set_time($r_t, 23:59:59)"
     info = raw["patient_information"]
     readers = {name for name, block in info.items() if "surgery_date_t" in str(block)}
-    assert readers == {"_table"}  # only through `surgery_t`, where it is the last fallback, at 23:59:59
-    assert info["_table"]["cols"]["surgery_t"].endswith("?? set_time($surgery_date_t, 23:59:59)")
-    assert [s for s in _strings(info["_table"]["cols"]) if "$surgery_date_t" in s] == [
-        info["_table"]["cols"]["surgery_t"]
-    ]
+    # Only through `surgery_t`, where it is the last fallback: at 23:59:59, or the discharge if earlier.
+    assert readers == {"_table"}
+    cols = info["_table"]["cols"]
+    assert [s for s in _strings(cols) if "$surgery_date_t" in s] == [cols["_surgery_date_end"]]
+    assert cols["_surgery_date_end"] == "set_time($surgery_date_t, 23:59:59)"
+    assert cols["_capped_at_discharge"] == "($stay_disch_t < $_surgery_date_end) ?? false"
+    assert cols["_surgery_date_t"] == "$stay_disch_t if $_capped_at_discharge else $_surgery_date_end"
+    assert cols["surgery_t"].endswith("?? $_surgery_date_t")
+    assert [s for s in _strings(cols) if "$_surgery_date_t" in s] == [cols["surgery_t"]]
