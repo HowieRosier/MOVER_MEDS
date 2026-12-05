@@ -106,9 +106,12 @@ meds-extract-run spec=MOVER do_download=false input_dir=/path/to/EPIC_EMR/EMR ou
 	stage_runner_fp=runner.yaml
 ```
 
-Without a runner file, the ETL built the full release in about 3 minutes on a cluster node, with polars
-limited to 8 threads; the job around it, checks and comparisons with earlier builds included, peaked at about
-38 GiB of memory.
+Without a runner file, on a laptop with 10 cores and 24 GB of memory (polars limited to 8 threads), the
+default spec built the full release in about 13 minutes from flowsheet shards already built (`cache_dir`, see
+[Flowsheet measurements](#flowsheet-measurements)), enrichment included, with at most 7.2 GB of memory in any
+one process; streaming the flowsheet archive the first time adds 9 to 11 minutes and about 9.5 GB at its
+peak, so plan for about half an hour and 10 GB. `MOVER_EMR_only` builds the EMR tables alone in a few
+minutes. The output's `data/` takes about 770 MB.
 
 Run `meds-extract-run --help` and `suMEDS-enrich --help` for every option.
 
@@ -264,9 +267,11 @@ event.
 The stay's events (admission, discharge, death, ICU flag) are emitted from every surgery row of the stay, and
 MEDS-Extract merges identical events, so a stay with three surgeries has one admission. The two untimed
 tables find the stay of a row's surgery through `LOG_ID` and the patient; a row whose surgery has no such
-stay gets no time and no event. On the full release the build has 26,442,959 events of 39,683 subjects. The
-largest families are `LAB` (10,421,598 events), `MEDICATION_ADMINISTRATION` (9,638,193) and `MEDICATION`
-(2,138,130 order starts and 2,180,055 order ends).
+stay gets no time and no event. On the full release the build has 283,425,646 events of 39,683 subjects:
+256,975,376 flowsheet measurements (see [Flowsheet measurements](#flowsheet-measurements)) and 26,450,270
+events of the EMR tables, which `MOVER_EMR_only` builds alone. The largest EMR families are `LAB`
+(10,421,598 events), `MEDICATION_ADMINISTRATION` (9,638,193) and `MEDICATION` (2,138,130 order starts and
+2,180,055 order ends).
 
 ### Identifiers
 
@@ -278,7 +283,7 @@ largest families are `LAB` (10,421,598 events), `MEDICATION_ADMINISTRATION` (9,6
 - **`operation_id`** is the surgery, MOVER's `LOG_ID`, as text, repaired where a spreadsheet rewrote it in
     scientific notation. It is on the events of the surgery itself (`OR_IN`, `OR_OUT`, `PRIMARY_PROCEDURE`,
     `PATIENT_CLASS`, `ASA`, `ANESTHESIA_TYPE`, `ANESTHESIA//START`, `ANESTHESIA//END`, `HEIGHT`, `WEIGHT`) and
-    on its complication records: 660,194 events on the full release. It links an event back to the raw tables. The
+    on its complication records: 667,505 events on the full release. It links an event back to the raw tables. The
     release repeats the rows of labs, medications, lines, drains and airways, and procedure events under the
     surgeries (`LOG_ID`s) of a stay (29,079,344 lab rows give 10,421,598 lab events); these events carry no
     `operation_id`, so that MEDS-Extract merges the repeats. The visit diagnoses carry none either.
@@ -444,7 +449,29 @@ default spec unchanged, adds the events below, and names the dataset `MOVER_with
     dropped. They are long-tailed: on the full release 14,648 of the 24,965 names belong to one subject
     each, and the 719 names of 20 or more subjects hold 43 % of these events. Filter rare codes before use.
 
-TBD_BILLING_COUNTS
+On the full release, `MOVER_with_billing` adds 1,499,905 events of 39,619 subjects, with 59,235 codes, and
+leaves every event, code and split of the default build as it is. Every added event sits at a time the
+subject already has an event at, so the number of distinct (subject, time) pairs does not change; no event of
+the subject follows them, and no subject loses them for want of another timed event. The subject's last event
+is a flowsheet measurement for 359 subjects and a hospital discharge for 1,102; for most it is a lab result, a
+medication record or another event of the last stay or of later outpatient care. 11,877 subjects get them
+more than a day after their last discharge (a median of 5.4 days after it), where placing them at the last discharge
+would have put them before that later care.
+
+| Code family                      | Events  | Subjects | Codes  |
+| -------------------------------- | ------- | -------- | ------ |
+| `BILLING//ICD10CM//…`            | 545,492 | 37,384   | 14,656 |
+| `BILLING//ICD10PCS//…`           | 136,793 | 24,543   | 10,025 |
+| `BILLING//CPT_HCPCS//…`          | 443,719 | 21,741   | 3,673  |
+| `DIAGNOSIS_HISTORY//ICD//9CM//…` | 276,007 | 36,159   | 5,914  |
+| `DIAGNOSIS_HISTORY//NAME//…`     | 97,894  | 27,987   | 24,967 |
+
+The 2,033,948 rows of `patient_coding` give 1,126,004 events: 39 % of the rows are exact repeats, and
+139,626 rows of 5,021 patients outside the cohort are left out; 346 rows are kept by repairing an MRN a
+spreadsheet wrote in scientific notation (see [Data notes](#data-notes)). Of the 970,741 rows of
+`patient_history`, 59,693 rows of 4,872 patients outside the cohort are left out. suMEDS names the vocabulary
+codes and adds their ancestors: all but 136 of the ICD-10-CM codes, all but 13 of the ICD-10-PCS codes and all
+but 79 of the history's ICD-9-CM codes get ancestors (as measured on the #8 build, with the same codes).
 
 ## Flowsheet measurements
 
@@ -529,8 +556,8 @@ options in the spec's `etl.pre_stages` entry; to change them, run a copy of the 
     the records (see below). Rows of patients outside the cohort would have no `subject_id` and be left out;
     on the full release there are none.
 
-On the full release, `MOVER_with_flowsheets` adds 256,975,376 events of 38,746 of the 39,683 subjects, with
-1,675 codes, to the 26.4 million of the default build:
+On the full release, the flowsheets give 256,975,376 events of 38,746 of the 39,683 subjects, with 1,675
+codes, next to the 26.5 million events of the EMR tables:
 
 | Kind                                      | Events      |
 | ----------------------------------------- | ----------- |
@@ -541,15 +568,16 @@ On the full release, `MOVER_with_flowsheets` adds 256,975,376 events of 38,746 o
 
 The anaesthesia machine's `Devices Testing Template` holds 221 million of them (86 %), `Vital Signs` 20
 million and `CCP Vital Signs` 4.7 million. 144 items have categories, 1,198 codes in all. The flowsheets
-lengthen the subjects' records: the median time from a subject's first to last event (`MEDS_BIRTH` left out)
-rises from 4.4 to 31.0 days (the quartiles from 1.6 and 33.4 to 10.0 and 77.5 days), the share of subjects
-followed for more than 30 days from 26 % to 51 %, and for more than a year from 8.4 % to 9.0 %.
+lengthen the subjects' records: against the EMR tables alone, the median time from a subject's first to last
+event (`MEDS_BIRTH` left out) rises from 4.4 to 31.0 days (the quartiles from 1.6 and 33.4 to 10.0 and 77.5
+days), the share of subjects followed for more than 30 days from 26 % to 51 %, and for more than a year from
+8.4 % to 9.0 %.
 
 **Run time, memory and disk.** On a laptop with 10 cores and 24 GB of memory, the pre-stage read the
 archive in 8 to 10 minutes and finished in 9 to 11 (two runs), with a peak memory footprint of 9.5 GB. Its
-buckets peak at about 2 GB on disk and are deleted at the end; the shards take 548 MB. The whole ETL took
-15 minutes from the archive and 6.5 minutes from shards already built (`cache_dir`), with at most 9.1 GB of
-memory in any one process; the output's `data/` takes 750 MB.
+buckets peak at about 2 GB on disk and are deleted at the end; the shards take 548 MB. The whole default
+ETL, enrichment included, took about 13 minutes from shards already built (`cache_dir`), with at most 7.2 GB
+of memory in any one process; the output's `data/` takes about 770 MB.
 
 ## What is not included
 
@@ -593,13 +621,17 @@ memory in any one process; the output's `data/` takes 750 MB.
     row has one (1,228 surgeries), else at 23:59:59 of `SURGERY_DATE` (5,174 surgeries), a date that every
     row has (always at 00:00) and that falls on the day of `IN_OR_DTTM` in 99.7 % of the rows that have both;
     the end of the day, so that nothing is placed before it could be known. That time is capped at the
-    discharge of the surgery's stay: TBD_CAPPED of these surgeries' patients were discharged earlier that day
-    (same-day outpatient surgeries), and their events sit at the discharge instead. The `text_value` of these
-    events says which time they took: `ANESTHESIA_START`, `SURGERY_DATE_END_OF_DAY` or
-    `SURGERY_DATE_AT_DISCHARGE`. So no event of a surgery lies after the discharge of its stay. `OR_IN` and
+    discharge of the surgery's stay: 1,914 of these 5,174 surgeries' patients were discharged before the end
+    of that day (same-day outpatient surgeries, a median of 7 hours before it), and their events sit at the
+    discharge instead; the other 3,260 stay at the end of the day. The `text_value` of these events says which
+    time they took: `ANESTHESIA_START`, `SURGERY_DATE_END_OF_DAY` or `SURGERY_DATE_AT_DISCHARGE`. So no event
+    timed by a fallback lies after the discharge of its stay; only fewer than 20 surgeries, whose recorded
+    entry to the operating room follows their discharge by less than a day, have events after it. `OR_IN` and
     `OR_OUT` mark only the operating-room times the release has, and `ANESTHESIA//START` and
     `ANESTHESIA//END` only its anesthesia times. `ANESTHESIA_TYPE//…` takes the surgery's time like the other
-    events of the surgery, so the TBD_ANES rows without an anesthesia start also have their anesthesia type.
+    events of the surgery: 7,311 surgeries without an anesthesia start now have their anesthesia type
+    (64,357 events, from 57,046), and where a surgery has both times, the event sits at the entry to the
+    operating room, a median of a minute from the start of anesthesia.
 - **Patient class.** `PATIENT_CLASS//…` is `PATIENT_CLASS_NM`, recorded per surgery and never missing:
     `Inpatient Admission` (27,841 rows), `Hospital Outpatient Surgery` (23,844) and `Hospital Inpatient Surgery`
     (14,043). It sits at the surgery's time, as it can change during a stay: 1,599 of the 52,388 stays have
@@ -854,9 +886,9 @@ from which version, and how to migrate (an old → new code mapping or regex).
 No release was published before 0.5.0, so this entry compares with builds of the repository at 0.4.0.
 
 - **The default spec converts the flowsheet measurements.** `spec=MOVER` now also reads
-    `Epic_flowsheets_cleaned.tar.gz` and adds TBD_MEAS_EVENTS `MEASUREMENT//…` events (see
+    `Epic_flowsheets_cleaned.tar.gz` and adds 256,975,376 `MEASUREMENT//…` events (see
     [Flowsheet measurements](#flowsheet-measurements)): the build has about ten times the events, the
-    subjects' follow-up lengthens (median first-to-last event TBD_FOLLOWUP), the download is about 11.8 GB
+    subjects' follow-up lengthens (median first-to-last event from 4.4 to 31.0 days; 283.4 million events instead of 26.3 million), the download is about 11.8 GB
     instead of 1.1 GB, and the build takes longer and uses more memory (see [Usage](#usage)). Without the
     archive the run stops; `spec=MOVER_EMR_only` builds the 0.4 content (with the other changes below).
 - **Medication administration codes name the route.** `MEDICATION_ADMINISTRATION//{MEDICATION_ID}//{MAR_ACTION_NM}//{DOSE_UNIT_NM}`

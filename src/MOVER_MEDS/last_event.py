@@ -7,7 +7,7 @@ MEDS-Extract has written the finished cohort, gives each of them the time of its
 any other kind** in the extracted data: the latest time among the subject's events whose code has none of
 the prefixes ``code_prefixes`` and is not ``MEDS_BIRTH`` (an estimate, never the end of a record). It is
 computed from the cohort itself, after extraction, so it stays the subject's last event whatever other
-tables the spec adds (the flowsheet measurements of ``MOVER_full``, say). No event of the subject then lies
+tables the spec converts (the flowsheet measurements, say). No event of the subject then lies
 after these events, and a prediction made before them never sees them.
 
 A subject without such an event keeps none of these events: they are dropped and counted. Each shard that

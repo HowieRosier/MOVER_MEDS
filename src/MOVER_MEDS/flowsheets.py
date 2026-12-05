@@ -11,7 +11,7 @@ archive once, without unpacking it, and writes what the spec converts: one row p
 as parquet shards under ``flowsheets/`` in its output directory, which ``convert_to_parquet`` reads
 before the run's ``input_dir``.
 
-What it does, in order (README, "Flowsheet measurements (opt-in)"):
+What it does, in order (README, "Flowsheet measurements"):
 
 1. **Reads** every CSV of the archive (or of a folder that holds them unpacked) with every column as
    text, strips the blanks around names and values (about a third of ``FLO_NAME`` values are padded),
@@ -44,8 +44,8 @@ time, the numeric and the text value, and ``UNIT``, the unit of the code's value
 for an item that EPIC stores without one, the unit it is known to be in (`implied_unit`; temperature in
 °F, weight in ounces, height in inches), so that suMEDS can normalise it.
 
-It runs as a MEDS-Extract pre-stage of the opt-in spec, and from the command line to build the shards
-once for several runs (``python -m MOVER_MEDS.flowsheets --help``).
+It runs as a MEDS-Extract pre-stage of the default spec, `MOVER`, and from the command line to build the
+shards once for several runs (``python -m MOVER_MEDS.flowsheets --help``).
 """
 
 from __future__ import annotations

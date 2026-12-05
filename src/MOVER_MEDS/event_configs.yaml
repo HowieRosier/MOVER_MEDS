@@ -693,7 +693,7 @@ patient_post_op_complications:
 # distinct measurement of a patient. The pre-stage has stripped names and values, left out the outcome
 # items (Complication/Disposition), the free-text items, EPIC's computed Min/Max Systolic/Diastolic and
 # items of fewer than 100 surgeries, split blood pressures written `n/n` into their two parts, and
-# chosen which text values are categories (README, "Flowsheet measurements (opt-in)").
+# chosen which text values are categories (README, "Flowsheet measurements").
 # An item is a template (FLO_NAME), a display name and a unit: the same measurement under another
 # template (SpO2 under Vital Signs and under Devices Testing Template) is another code. A row is not
 # tied to a surgery: the release repeats a stay's rows under each of its surgeries, so the events carry
