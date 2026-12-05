@@ -630,8 +630,8 @@ of memory in any one process; the output's `data/` takes about 770 MB.
     `OR_OUT` mark only the operating-room times the release has, and `ANESTHESIA//START` and
     `ANESTHESIA//END` only its anesthesia times. `ANESTHESIA_TYPE//…` belongs to the anesthetic, so it sits at the
     start of anesthesia; a surgery without one has it at the entry to the operating room (`text_value`
-    `OR_ENTRY`), else at the capped end of `SURGERY_DATE` like the other events. So @GAINED@ surgeries without
-    an anesthesia start now have their anesthesia type (@TOTAL@ events, from 57,046).
+    `OR_ENTRY`), else at the capped end of `SURGERY_DATE` like the other events. So 7,311 surgeries without
+    an anesthesia start now have their anesthesia type (64,357 events, from 57,046).
 - **Patient class.** `PATIENT_CLASS//…` is `PATIENT_CLASS_NM`, recorded per surgery and never missing:
     `Inpatient Admission` (27,841 rows), `Hospital Outpatient Surgery` (23,844) and `Hospital Inpatient Surgery`
     (14,043). It sits at the surgery's time, as it can change during a stay: 1,599 of the 52,388 stays have
