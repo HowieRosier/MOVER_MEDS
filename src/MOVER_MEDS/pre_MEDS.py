@@ -1,19 +1,29 @@
 """The ``mover_side_tables`` pre-stage: the small side tables the MESSY config joins.
 
 The MESSY config (`event_configs.yaml`) reads the raw MOVER tables as they are and turns their rows
-into events. Three things it needs cannot be computed row by row, and MESSY cannot reduce a table over
+into events. What it needs beyond that cannot be computed row by row, and MESSY cannot reduce a table over
 its own rows (self-joins are rejected, and its expression language has no aggregates), so this stage
-computes them and the config joins the results back:
+computes it and the config joins the results back:
 
-- `subjects`: one row per patient of `patient_information`, the table that defines MOVER's cohort
-  (one row per surgery). MOVER identifies a patient by `MRN`, a string, and MEDS needs an integer
-  `subject_id`: the patient's rank in the sorted list of that table's MRNs, so the ids do not depend
-  on row order or on a hash function. The same row carries the two inputs of `MEDS_BIRTH`, which is a
-  fact about the patient while MOVER records an age on every surgery row: the patient's first hospital
-  admission and the age recorded on it. A row of another table whose MRN is not in
-  `patient_information` gets no `subject_id` from the join and MEDS-Extract leaves it out: such a
-  patient has no demographics and no hospital stay, and would otherwise be a subject without a single
-  event whenever its rows carry no usable time. The stage logs how many rows and patients that is.
+- The ids a spreadsheet rewrote. Some `MRN` and `LOG_ID` values of the release are written in scientific
+  notation (`1.23E+15`) in some tables and intact in others; the stage maps each such spelling to its
+  intact id (`MOVER_MEDS.ids`). The two side tables below are keyed on the ids as each table spells them
+  and carry the repaired ids, so the config joins the raw columns unchanged.
+- `subjects`: one row per spelling of a patient id of the tables the config reads whose patient is in
+  `patient_information`, the table that defines MOVER's cohort (one row per surgery). MOVER identifies a
+  patient by `MRN`, a string, and MEDS needs an integer `subject_id`: the patient's rank in the sorted list
+  of the (repaired) MRNs of that table, so the ids do not depend on row order or on a hash function, and
+  all spellings of one patient get the same one. The same row carries the two inputs of `MEDS_BIRTH`,
+  which is a fact about the patient while MOVER records an age on every surgery row: the patient's first
+  hospital admission and the age recorded on it. A row of another table whose patient is not in
+  `patient_information` gets no `subject_id` from the join and MEDS-Extract leaves it out: such a patient
+  has no demographics and no hospital stay, and would otherwise be a subject without a single event
+  whenever its rows carry no usable time. The stage logs how many rows and patients that is, and how many
+  rows it kept by repairing their patient id.
+- `surgeries`: one row per (`LOG_ID`, `MRN`) as `patient_information`, `patient_visit` and
+  `patient_post_op_complications` spell them, with the repaired `LOG_ID` (the config's `operation_id`) and
+  the hospital stay of the surgery (its admission and discharge time as `patient_information` writes
+  them): the two tables without a time of their own are placed at the discharge of that stay.
 - `lab_names` and `medication_names`: one name per lab code and per medication id. MOVER writes the
   name on every row and some codes carry several spellings; a code gets its most frequent name, so
   that `metadata/codes.parquet` has one description per code.
@@ -25,9 +35,10 @@ not hold:
   identical ones, so the rows of one stay must agree on its discharge and a patient's stays must not
   overlap. The stage logs how many stays break this and stops when that is more than
   `MAX_INCONSISTENT_STAYS` of the stays (`check_stays`).
-- The two tables without a time find the stay of their surgery through `LOG_ID` and `MRN`, with a join
-  that takes the smallest admission and discharge time as text. That is the surgery's stay only as
-  long as every surgery names one stay (`check_surgeries`).
+- The two tables without a time find the stay of their surgery in `surgeries`, which takes the smallest
+  admission and discharge time of the surgery's rows as text. That is the surgery's stay only as long as
+  every surgery names one stay (`check_surgeries`).
+- A patient id in scientific notation stands for one patient (`MOVER_MEDS.ids.resolve_ids`).
 - The config compares two columns with fixed values as they are recorded (`COMPARED_AS_RECORDED`), so
   their values must not carry blanks around them (`count_padded_values`).
 
@@ -56,6 +67,8 @@ from pathlib import Path
 import polars as pl
 from MEDS_transforms.stages import Stage
 
+from .ids import KINDS, SCIENTIFIC, resolve_ids
+
 logger = logging.getLogger(__name__)
 
 STAGE_NAME = "mover_side_tables"
@@ -73,6 +86,10 @@ OTHER_TABLES = {
     "patient_visit": "mrn",
     "patient_post_op_complications": "MRN",
 }
+
+#: The side table of the surgeries and the raw tables that join it, with their patient column.
+SURGERY_TABLE = "surgeries"
+SURGERY_TABLES = {STAY_TABLE: "MRN", "patient_visit": "mrn", "patient_post_op_complications": "MRN"}
 
 #: The layout of the times of `patient_information` (two-digit years).
 STAY_TIME_FORMAT = "%m/%d/%y %H:%M"
@@ -93,6 +110,7 @@ TIME_COLUMNS = {
             "OUT_OR_DTTM",
             "AN_START_DATETIME",
             "AN_STOP_DATETIME",
+            "SURGERY_DATE",
         ],
         STAY_TIME_FORMAT,
     ),
@@ -129,36 +147,54 @@ def _text(column: str) -> pl.Expr:
     return pl.when(stripped.str.len_chars() > 0).then(stripped)
 
 
-def build_subject_ids(mrns: pl.LazyFrame) -> pl.LazyFrame:
-    """Number the patients: `subject_id` is the 1-based rank of the `MRN` in sorted order.
+def build_subject_ids(cohort: pl.LazyFrame, spellings: pl.LazyFrame) -> pl.LazyFrame:
+    """Number the patients: `subject_id` is the 1-based rank of the repaired `MRN` in sorted order.
 
     Args:
-        mrns: A frame with a text column `MRN`: the patient ids of `patient_information`, in any order,
-            with repeats.
+        cohort: A frame with a text column `MRN`: the repaired patient ids of `patient_information`, in any
+            order, with repeats.
+        spellings: A frame with the text columns `MRN` and `repaired_MRN`: the patient ids as the tables
+            the config reads spell them, and the ids they stand for (`MOVER_MEDS.ids`), with repeats.
 
     Returns:
-        A frame of `MRN` and `subject_id`, one row per distinct non-blank MRN, sorted.
+        A frame of `MRN` (a spelling), `repaired_MRN` and `subject_id`, one row per distinct non-blank
+        spelling whose patient is in `cohort`, sorted by `subject_id` and spelling.
 
     Examples:
-        >>> build_subject_ids(pl.LazyFrame({"MRN": ["b", "a", "b", None, " ", "c"]})).collect()
-        shape: (3, 2)
-        ┌─────┬────────────┐
-        │ MRN ┆ subject_id │
-        │ --- ┆ ---        │
-        │ str ┆ i64        │
-        ╞═════╪════════════╡
-        │ a   ┆ 1          │
-        │ b   ┆ 2          │
-        │ c   ┆ 3          │
-        └─────┴────────────┘
+        >>> cohort = pl.LazyFrame({"MRN": ["b", "a", "b", None, " ", "c"]})
+        >>> spellings = pl.LazyFrame({
+        ...     "MRN": ["a", "b", "c", "c", "x", "z"],
+        ...     "repaired_MRN": ["a", "b", "c", "c", "b", "z"],
+        ... })
+        >>> build_subject_ids(cohort, spellings).collect()
+        shape: (4, 3)
+        ┌─────┬──────────────┬────────────┐
+        │ MRN ┆ repaired_MRN ┆ subject_id │
+        │ --- ┆ ---          ┆ ---        │
+        │ str ┆ str          ┆ i64        │
+        ╞═════╪══════════════╪════════════╡
+        │ a   ┆ a            ┆ 1          │
+        │ b   ┆ b            ┆ 2          │
+        │ x   ┆ b            ┆ 2          │
+        │ c   ┆ c            ┆ 3          │
+        └─────┴──────────────┴────────────┘
+
+        `x` is another spelling of patient `b`; `z` is not in the cohort.
     """
-    return (
-        mrns.select(_text("MRN").alias("MRN"))
+    ranks = (
+        cohort.select(_text("MRN").alias("repaired_MRN"))
         .drop_nulls()
         .unique()
-        .sort("MRN")
+        .sort("repaired_MRN")
         .with_row_index("subject_id", offset=1)
-        .select("MRN", pl.col("subject_id").cast(pl.Int64))
+        .select("repaired_MRN", pl.col("subject_id").cast(pl.Int64))
+    )
+    return (
+        spellings.select(_text("MRN").alias("MRN"), _text("repaired_MRN").alias("repaired_MRN"))
+        .drop_nulls()
+        .unique()
+        .join(ranks, on="repaired_MRN", how="inner")
+        .sort("subject_id", "MRN")
     )
 
 
@@ -212,6 +248,88 @@ def build_first_admissions(stays: pl.LazyFrame) -> pl.LazyFrame:
         .drop_nulls()
         .sort("MRN", "first_admission", "age_at_first_admission")
         .unique("MRN", keep="first", maintain_order=True)
+    )
+
+
+def count_ids(rows: pl.LazyFrame, mrn_column: str) -> pl.LazyFrame:
+    """The ids of the rows of a raw table, as it writes them: one row per (`LOG_ID`, `MRN`).
+
+    Args:
+        rows: A raw table (columns read as text).
+        mrn_column: Its patient column.
+
+    Returns:
+        A frame of `LOG_ID`, `MRN` (stripped; null where blank) and `rows`, the number of rows with them.
+
+    Examples:
+        >>> rows = pl.LazyFrame({"LOG_ID": ["L1", "L1", "L2", None], "mrn": ["a", "a ", "1.23E+15", "a"]})
+        >>> count_ids(rows, "mrn").sort("LOG_ID", nulls_last=True).collect().rows()
+        [('L1', 'a', 2), ('L2', '1.23E+15', 1), (None, 'a', 1)]
+    """
+    return rows.group_by(_text("LOG_ID").alias("LOG_ID"), _text(mrn_column).alias("MRN")).agg(
+        pl.len().cast(pl.Int64).alias("rows")
+    )
+
+
+def build_surgeries(spellings: pl.LazyFrame, stays: pl.LazyFrame) -> pl.LazyFrame:
+    """The repaired `LOG_ID` and the hospital stay of each surgery, keyed on the ids as a table spells them.
+
+    Args:
+        spellings: A frame with the text columns `LOG_ID`, `MRN`, `repaired_LOG_ID` and `repaired_MRN`: the
+            ids of the rows of the tables that join the result, as they spell them, and repaired
+            (`MOVER_MEDS.ids.resolve_ids`), with repeats.
+        stays: `patient_information` with its ids repaired (columns read as text).
+
+    Returns:
+        A frame of `LOG_ID` and `MRN` (the spellings; one row per distinct pair without a null),
+        `repaired_LOG_ID`, and `HOSP_ADMSN_TIME` and `HOSP_DISCH_TIME`: the smallest admission and discharge
+        time as text over the rows of `stays` of the surgery, a surgery being the repaired `LOG_ID` of the
+        repaired `MRN`; null where it has none.
+
+    The config reads the times as `patient_information` writes them. The smallest text of "%m/%d/%y %H:%M"
+    times is not the earliest time, so this is the surgery's stay only when all rows of a surgery give the
+    same times, which `check_surgeries` checks.
+
+    Examples:
+        >>> stays = pl.LazyFrame({
+        ...     "LOG_ID": ["L1", "L1", "L2"],
+        ...     "MRN": ["a", "a", "b"],
+        ...     "HOSP_ADMSN_TIME": ["1/2/20 8:05", "1/2/20 8:05", "3/4/21 10:00"],
+        ...     "HOSP_DISCH_TIME": ["1/9/20 12:30", None, "3/8/21 23:10"],
+        ... })
+        >>> spellings = pl.LazyFrame({
+        ...     "LOG_ID": ["L1", "1.2E+3", "L1", "L9", None],
+        ...     "MRN": ["a", "1.2E+5", "c", "a", "a"],
+        ...     "repaired_LOG_ID": ["L1", "L2", "L1", "L9", None],
+        ...     "repaired_MRN": ["a", "b", "c", "a", "a"],
+        ... })
+        >>> build_surgeries(spellings, stays).collect().rows()  # doctest: +NORMALIZE_WHITESPACE
+        [('1.2E+3', '1.2E+5', 'L2', '3/4/21 10:00', '3/8/21 23:10'),
+         ('L1', 'a', 'L1', '1/2/20 8:05', '1/9/20 12:30'),
+         ('L1', 'c', 'L1', None, None),
+         ('L9', 'a', 'L9', None, None)]
+
+        A spelling in scientific notation finds the stay of its repaired surgery; `L1` of patient `c` and `L9`
+        name no surgery of `stays`.
+    """
+    surgeries = (
+        stays.select(
+            _text("LOG_ID").alias("repaired_LOG_ID"),
+            _text("MRN").alias("repaired_MRN"),
+            pl.col("HOSP_ADMSN_TIME").cast(pl.String),
+            pl.col("HOSP_DISCH_TIME").cast(pl.String),
+        )
+        .drop_nulls(["repaired_LOG_ID", "repaired_MRN"])
+        .group_by("repaired_LOG_ID", "repaired_MRN")
+        .agg(pl.col("HOSP_ADMSN_TIME").min(), pl.col("HOSP_DISCH_TIME").min())
+    )
+    return (
+        spellings.select("LOG_ID", "MRN", "repaired_LOG_ID", "repaired_MRN")
+        .drop_nulls(["LOG_ID", "MRN"])
+        .unique()
+        .join(surgeries, on=["repaired_LOG_ID", "repaired_MRN"], how="left")
+        .select("LOG_ID", "MRN", "repaired_LOG_ID", "HOSP_ADMSN_TIME", "HOSP_DISCH_TIME")
+        .sort("LOG_ID", "MRN")
     )
 
 
@@ -426,32 +544,56 @@ def count_after_release(rows: pl.LazyFrame, columns: dict[str, str]) -> dict[str
     return {c: int(counts[c].item()) for c in columns}
 
 
-def count_rows_outside_cohort(mrns: pl.LazyFrame, subjects: pl.DataFrame) -> dict[str, int]:
-    """Count the rows of a table whose patient is not a subject.
+def count_rows_outside_cohort(ids: pl.LazyFrame, subjects: pl.DataFrame) -> dict[str, int]:
+    """Count the rows of a table whose patient is not a subject, and those kept by repairing their MRN.
 
     Args:
-        mrns: A frame with a text column `MRN`: the patient id of every row of one raw table.
+        ids: The patient ids of one raw table: `MRN` as written, `repaired_MRN`
+            (`MOVER_MEDS.ids.resolve_ids`) and `rows`, the number of rows with them.
         subjects: The `subjects` side table.
 
     Returns:
-        `rows`: the number of rows; `rows_outside`: the rows whose MRN is blank or names no subject
-        (they are not converted); `patients_outside`: the distinct MRNs on them.
+        `rows`: the number of rows; `rows_with_a_repaired_mrn`: the rows whose MRN is written in scientific
+        notation and was repaired to a patient of the cohort (they are converted);
+        `rows_outside`: the rows whose MRN is blank or names no patient of the cohort (they are not
+        converted); `patients_outside`: the distinct (repaired) MRNs on them;
+        `rows_outside_in_scientific_notation`: the rows among them whose MRN is in scientific notation and
+        could not be repaired.
 
     Examples:
-        >>> subjects = build_subject_ids(pl.LazyFrame({"MRN": ["a", "b"]})).collect()
-        >>> count_rows_outside_cohort(pl.LazyFrame({"MRN": ["a", "c", "c", "d", None, "b"]}), subjects)
-        {'rows': 6, 'rows_outside': 4, 'patients_outside': 2}
+        >>> subjects = pl.DataFrame({"MRN": ["a", "b", "1.2E+15"], "repaired_MRN": ["a", "b", "b"]})
+        >>> ids = pl.LazyFrame({
+        ...     "MRN": ["a", "c", "d", None, "b", "1.2E+15", "1.20E+15", "9.9E+15"],
+        ...     "repaired_MRN": ["a", "c", "d", None, "b", "b", "c", "9.9E+15"],
+        ...     "rows": [3, 2, 1, 1, 1, 4, 1, 2],
+        ... })
+        >>> count_rows_outside_cohort(ids, subjects)  # doctest: +NORMALIZE_WHITESPACE
+        {'rows': 15, 'rows_with_a_repaired_mrn': 4, 'rows_outside': 7, 'patients_outside': 3,
+         'rows_outside_in_scientific_notation': 2}
+
+        `1.20E+15` is repaired, to patient `c`, who is not in the cohort; `9.9E+15` could not be repaired.
     """
-    outside = (
-        mrns.select(_text("MRN").alias("MRN"))
-        .join(subjects.lazy().select("MRN"), on="MRN", how="anti")
-        .select(
-            pl.len().alias("rows_outside"), pl.col("MRN").drop_nulls().n_unique().alias("patients_outside")
+    rows = (
+        ids.select("MRN", "repaired_MRN", "rows")
+        .join(subjects.lazy().select("MRN", pl.col("repaired_MRN").alias("subject")), on="MRN", how="left")
+        .with_columns(
+            pl.col("subject").is_null().alias("outside"),
+            (pl.col("MRN").str.contains(SCIENTIFIC.pattern) & (pl.col("MRN") == pl.col("repaired_MRN")))
+            .fill_null(False)
+            .alias("unrepaired"),
         )
-        .collect()
-        .row(0, named=True)
     )
-    return {"rows": int(mrns.select(pl.len()).collect().item()), **outside}
+    counts = rows.select(
+        pl.col("rows").sum().alias("rows"),
+        pl.col("rows").filter(pl.col("MRN") != pl.col("subject")).sum().alias("rows_with_a_repaired_mrn"),
+        pl.col("rows").filter("outside").sum().alias("rows_outside"),
+        pl.col("repaired_MRN").filter("outside").drop_nulls().n_unique().alias("patients_outside"),
+        pl.col("rows")
+        .filter(pl.col("outside") & pl.col("unrepaired"))
+        .sum()
+        .alias("rows_outside_in_scientific_notation"),
+    ).collect()
+    return {k: int(v) for k, v in counts.row(0, named=True).items()}
 
 
 def _shown(counts: dict[str, int]) -> dict[str, int | str]:
@@ -484,7 +626,7 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path) -> list[Path]:
 
     Args:
         raw_input_dir: The EMR folder of MOVER's EPIC release, as unpacked.
-        output_dir: Where to write `subjects.parquet`, `lab_names.parquet` and
+        output_dir: Where to write `subjects.parquet`, `surgeries.parquet`, `lab_names.parquet` and
             `medication_names.parquet`; created if needed.
 
     Returns:
@@ -492,16 +634,40 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path) -> list[Path]:
 
     Raises:
         FileNotFoundError: If a raw table the config reads is not present in `raw_input_dir`.
-        ValueError: If the release breaks a fact the config relies on: more than
-            `MAX_INCONSISTENT_STAYS` of the hospital stays are inconsistent (`check_stays`), a surgery
-            names more than one stay (`check_surgeries`), or a column the config compares as recorded
-            has blanks around its values (`count_padded_values`).
+        ValueError: If the release breaks a fact the config relies on: a patient id in scientific notation
+            stands for more than one patient (`MOVER_MEDS.ids.resolve_ids`), more than
+            `MAX_INCONSISTENT_STAYS` of the hospital stays are inconsistent (`check_stays`), a surgery names
+            more than one stay (`check_surgeries`), or a column the config compares as recorded has blanks
+            around its values (`count_padded_values`).
     """
     raw_input_dir, output_dir = Path(raw_input_dir), Path(output_dir)
     stays = _scan(raw_input_dir, STAY_TABLE)
     others = {table: _scan(raw_input_dir, table) for table in OTHER_TABLES}  # also: every table is there
 
-    counts = check_stays(stays)
+    # The ids of every row, as each table spells them: small, and read once for all that follows.
+    ids = pl.concat(
+        count_ids(rows, column).with_columns(pl.lit(table).alias("table"))
+        for table, rows, column in [
+            (STAY_TABLE, stays, "MRN"),
+            *((table, others[table], column) for table, column in OTHER_TABLES.items()),
+        ]
+    ).collect(engine="streaming")
+    repairs, repaired = resolve_ids(ids)
+    for kind in KINDS:
+        logger.info(
+            f"{kind}s a spreadsheet wrote in scientific notation (distinct spellings in the tables the "
+            f"config reads; one that is not repaired stays as it is): {_shown(repaired[kind])}"
+        )
+    ids = ids.join(repairs, on=["LOG_ID", "MRN"], how="left", nulls_equal=True)
+    # patient_information with its ids repaired: the stays and surgeries the config emits.
+    info = (
+        stays.with_columns(_text("LOG_ID").alias("LOG_ID"), _text("MRN").alias("MRN"))
+        .join(repairs.lazy(), on=["LOG_ID", "MRN"], how="left", nulls_equal=True)
+        .with_columns(pl.col("repaired_LOG_ID").alias("LOG_ID"), pl.col("repaired_MRN").alias("MRN"))
+        .drop("repaired_LOG_ID", "repaired_MRN")
+    )
+
+    counts = check_stays(info)
     broken = {k: v for k, v in counts.items() if k != "stays" and v}
     logger.info(f"Hospital stays of {STAY_TABLE}: {_shown(counts)}")
     if sum(broken.values()) > MAX_INCONSISTENT_STAYS * max(counts["stays"], 1):
@@ -510,7 +676,7 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path) -> list[Path]:
             f"config ({broken}); more than {MAX_INCONSISTENT_STAYS:.1%} is not the release this ETL was "
             "written for."
         )
-    surgeries = check_surgeries(stays)
+    surgeries = check_surgeries(info)
     logger.info(f"Surgeries of {STAY_TABLE}: {_shown(surgeries)}")
     if surgeries["on_several_stays"]:
         raise ValueError(
@@ -530,18 +696,28 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path) -> list[Path]:
 
     output_dir.mkdir(parents=True, exist_ok=True)
     # Sorted, so that a rerun writes the same file (a join does not keep the order of its left side).
+    spellings = ids.lazy().select("MRN", "repaired_MRN")
     subjects = (
-        build_subject_ids(stays.select("MRN"))
-        .join(build_first_admissions(stays), on="MRN", how="left")
-        .sort("subject_id")
+        build_subject_ids(info.select("MRN"), spellings)
+        .join(build_first_admissions(info).rename({"MRN": "repaired_MRN"}), on="repaired_MRN", how="left")
+        .sort("subject_id", "MRN")
         .collect()
     )
     written = [_write(subjects, output_dir / "subjects.parquet")]
-    logger.info(f"Wrote {subjects.height:,} subject rows (the patients of {STAY_TABLE})")
-    for table, column in OTHER_TABLES.items():
-        outside = count_rows_outside_cohort(others[table].select(pl.col(column).alias("MRN")), subjects)
+    logger.info(
+        f"Wrote {subjects.height:,} subject rows ({subjects['subject_id'].n_unique():,} patients of "
+        f"{STAY_TABLE}, under every spelling of their MRN)"
+    )
+    surgery_table = build_surgeries(
+        ids.lazy().filter(pl.col("table").is_in(list(SURGERY_TABLES))), info
+    ).collect()
+    written.append(_write(surgery_table, output_dir / f"{SURGERY_TABLE}.parquet"))
+    logger.info(f"Wrote {surgery_table.height:,} rows of {SURGERY_TABLE}")
+    for table in OTHER_TABLES:
+        outside = count_rows_outside_cohort(ids.lazy().filter(pl.col("table") == table), subjects)
         logger.info(
-            f"Rows of {table} whose patient is not in {STAY_TABLE} (not converted): {_shown(outside)}"
+            f"Rows of {table} by patient (a row whose patient is not in {STAY_TABLE} is not converted; an "
+            f"MRN in scientific notation is repaired first): {_shown(outside)}"
         )
     for table, columns in TIME_COLUMNS.items():
         late = count_after_release(stays if table == STAY_TABLE else others[table], columns)

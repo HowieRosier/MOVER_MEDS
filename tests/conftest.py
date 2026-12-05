@@ -3,7 +3,8 @@
 The tables have the headers and file names of the EMR folder of MOVER's EPIC release (one file name
 has a space) and the quirks the config handles: two-digit years, a patient id that is a string, one row
 per surgery with the hospital stay repeated on it, exact duplicate rows, a surgery id used by two
-patients, dates without a time of day, a height in feet and inches, a weight in ounces, results that are
+patients, dates without a time of day, surgeries without an operating-room time, a height in feet and
+inches, a weight in ounces, results that are
 not numbers, units with blanks around them, a patient column spelled in lower case, a patient id that
 other tables name and `patient_information` does not. Every value is made up; none comes from the real
 dataset.
@@ -55,48 +56,60 @@ def _info(
     out_or,
     an0,
     an1,
+    surgery_date=None,
+    patient_class="Inpatient Admission",
 ):
     return [
-        log_id, mrn, None, disp, adm, disch, los, icu, None, age, height, weight, sex, anes, asa, asa_name,
-        "Inpatient", "Inpatient Admission", proc, in_or, out_or, an0, an1,
+        log_id, mrn, None, disp, adm, disch, los, icu, surgery_date, age, height, weight, sex, anes, asa,
+        asa_name, "Inpatient", patient_class, proc, in_or, out_or, an0, an1,
     ]  # fmt: skip
 
 
 _INFO_ROWS = [
-    # P[0]: one stay with two surgeries; the first surgery's row is in the release twice.
+    # P[0]: one stay with two surgeries; the first surgery's row is in the release twice. SURGERY_DATE is a
+    # date (at 0:00), as in the release.
     _info("L01", P[0], "Home Routine", "1/2/20 8:05", "1/9/20 12:30", "7.2", "Yes", "70", "5' 7", "2560.0", "Female",
-          "General", "3.0", "Severe Systemic Disease", "CABG", "1/2/20 9:00", "1/2/20 13:00", "1/2/20 8:50", "1/2/20 13:10"),
+          "General", "3.0", "Severe Systemic Disease", "CABG", "1/2/20 9:00", "1/2/20 13:00", "1/2/20 8:50", "1/2/20 13:10",
+          "1/2/20 0:00"),
     _info("L01", P[0], "Home Routine", "1/2/20 8:05", "1/9/20 12:30", "7.2", "Yes", "70", "5' 7", "2560.0", "Female",
-          "General", "3.0", "Severe Systemic Disease", "CABG", "1/2/20 9:00", "1/2/20 13:00", "1/2/20 8:50", "1/2/20 13:10"),
+          "General", "3.0", "Severe Systemic Disease", "CABG", "1/2/20 9:00", "1/2/20 13:00", "1/2/20 8:50", "1/2/20 13:10",
+          "1/2/20 0:00"),
     _info("L02", P[0], "Home Routine", "1/2/20 8:05", "1/9/20 12:30", "7.2", "No", "70", "5' 7.5", "2560.0", "Female",
-          None, "2.0", "Mild Systemic Disease", "WASHOUT", "1/5/20 14:00", "1/5/20 15:00", "1/5/20 13:50", "1/5/20 15:10"),
+          None, "2.0", "Mild Systemic Disease", "WASHOUT", "1/5/20 14:00", "1/5/20 15:00", "1/5/20 13:50", "1/5/20 15:10",
+          "1/5/20 0:00"),
     # P[1]: dies in hospital at the age cap; a later stay of the same patient (organ procurement, ASA 6).
     # The anesthesia type has a blank after it, as some values of the release do.
     _info("L03", P[1], "Expired", "3/4/21 10:00", "3/8/21 23:10", "4.5", "Yes", "90", None, None, "Male",
-          "General ", None, None, "LAPAROTOMY", "3/4/21 11:00", "3/4/21 14:00", "3/4/21 10:50", "3/4/21 14:10"),
+          "General ", None, None, "LAPAROTOMY", "3/4/21 11:00", "3/4/21 14:00", "3/4/21 10:50", "3/4/21 14:10", "3/4/21 0:00"),
     _info("L07", P[1], "Home Routine", "3/9/21 8:00", "3/9/21 20:00", "0.5", "No", "91", None, None, "Male",
-          "MAC", "6.0", "Brain Dead", "ORGAN PROCUREMENT", "3/9/21 9:00", "3/9/21 12:00", "3/9/21 8:50", "3/9/21 12:10"),
-    # P[2]: released to the coroner; two surgeries; a height that is no height.
+          "MAC", "6.0", "Brain Dead", "ORGAN PROCUREMENT", "3/9/21 9:00", "3/9/21 12:00", "3/9/21 8:50", "3/9/21 12:10",
+          "3/9/21 0:00"),
+    # P[2]: released to the coroner; two surgeries; a height that is no height; a patient class with blanks.
     _info("L05", P[2], "Coroner", "7/1/22 6:00", "7/5/22 7:00", "4.0", None, "55", "9' .999", None, "Male",
-          "General", "3.0", None, "CRANIOTOMY", "7/1/22 8:00", "7/1/22 11:00", "7/1/22 7:50", "7/1/22 11:10"),
+          "General", "3.0", None, "CRANIOTOMY", "7/1/22 8:00", "7/1/22 11:00", "7/1/22 7:50", "7/1/22 11:10", "7/1/22 0:00"),
     _info("L06", P[2], "Coroner", "7/1/22 6:00", "7/5/22 7:00", "4.0", None, "55", None, None, "Male",
-          "General", "3.0", None, " TRACHEOSTOMY ", "7/2/22 12:00", "7/2/22 13:00", "7/2/22 11:50", "7/2/22 13:10"),
-    # P[3]: a stay whose surgery has no times at all, a missing sex and no age (so no birth).
+          "General", "3.0", None, " TRACHEOSTOMY ", "7/2/22 12:00", "7/2/22 13:00", "7/2/22 11:50", "7/2/22 13:10",
+          "7/2/22 0:00", " Hospital Inpatient Surgery "),
+    # P[3]: a stay whose surgery has no time but its date, a missing sex and no age (so no birth).
     _info("L09", P[3], "Home Routine", "12/1/19 9:00", "12/2/19 9:00", "1.0", "No", None, None, None, None,
-          "General", "2.0", "Mild Systemic Disease", "HERNIA", None, None, None, None),
-    # P[4] and P[5]: one surgery id on the rows of two patients (each row gives its own events).
+          "General", "2.0", "Mild Systemic Disease", "HERNIA", None, None, None, None, "12/1/19 0:00",
+          "Hospital Outpatient Surgery"),
+    # P[4] and P[5]: one surgery id on the rows of two patients (each row gives its own events). P[4]'s row
+    # has the start of anesthesia but no operating-room time, P[5]'s neither.
     _info("L04", P[4], "Home Routine", "5/6/22 9:00", "5/7/22 9:00", "1.0", "No", "40", "6' 0", "3200.5", "Male",
-          "MAC", "1.0", "Healthy", "HERNIA", None, None, None, None),
+          "MAC", "1.0", "Healthy", "HERNIA", None, None, "5/6/22 10:00", "5/6/22 11:00", "5/6/22 0:00",
+          "Hospital Outpatient Surgery"),
     _info("L04", P[5], "Home Routine", "5/6/22 9:00", "5/7/22 9:00", "1.0", "No", "41", "6' 0", "3200.5", "Male",
-          "MAC", "1.0", "Healthy", "HERNIA", None, None, None, None),
+          "MAC", "1.0", "Healthy", "HERNIA", None, None, None, None, "5/6/22 0:00", "Hospital Outpatient Surgery"),
     # P[6]: an admission without a discharge time (no stay is emitted); the surgery itself is.
     _info("L08", P[6], None, "8/1/22 7:00", None, None, "No", "33", "5' 2", "1920.0", "Female",
-          "General", "2.0", "Mild Systemic Disease", "APPENDECTOMY", "8/1/22 9:00", "8/1/22 10:00", "8/1/22 8:50", "8/1/22 10:10"),
+          "General", "2.0", "Mild Systemic Disease", "APPENDECTOMY", "8/1/22 9:00", "8/1/22 10:00", "8/1/22 8:50", "8/1/22 10:10",
+          "8/1/22 0:00"),
     # P[7] .. P[11]: plain stays; the first one's anesthesia type is blanks only.
     *[
         _info(f"L{10 + i}", P[7 + i], "Home Routine", f"9/{i + 1}/22 7:00", f"9/{i + 4}/22 15:00", "3.3", "No", str(50 + i),
               "5' 10", "2800.0", "Female" if i % 2 else "Male", "General" if i else "   ", "2.0", "Mild Systemic Disease", "HERNIA",
-              f"9/{i + 1}/22 9:00", f"9/{i + 1}/22 10:00", f"9/{i + 1}/22 8:50", f"9/{i + 1}/22 10:10")
+              f"9/{i + 1}/22 9:00", f"9/{i + 1}/22 10:00", f"9/{i + 1}/22 8:50", f"9/{i + 1}/22 10:10", f"9/{i + 1}/22 0:00")
         for i in range(5)
     ],
 ]  # fmt: skip
@@ -183,7 +196,8 @@ TABLES: dict[str, pl.DataFrame] = {
             ],
             "ADMIN_SIG": ["2", "2", None, "2000", "2", "150"],
             "DOSE_UNIT_NM": ["g", "g", None, "mg", "g", "mg"],
-            "MED_ROUTE_NM": ["IntraVENOUS"] * 6,
+            # A route with blanks around it, and one missing.
+            "MED_ROUTE_NM": ["IntraVENOUS", "IntraVENOUS", " IntraVENOUS ", "Oral", "IntraVENOUS", None],
         }
     ),
     "patient_lda": pl.DataFrame(

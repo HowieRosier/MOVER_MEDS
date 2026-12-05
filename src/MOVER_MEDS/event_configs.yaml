@@ -24,6 +24,11 @@
 #     every table joins on its MRN column. A row of another table whose MRN is not in
 #     `patient_information` finds no `subject_id` there and is left out (the pre-stage logs how
 #     many), so every subject of the splits has events.
+#   * A spreadsheet rewrote some MRNs and LOG_IDs (those that look like numbers) in scientific
+#     notation, in some tables and not in others (`1.23E+15`). The pre-stage maps each such spelling
+#     to its intact id and keys its side tables on the ids as each table spells them: `subjects` has
+#     a row per spelling of a patient's MRN, all with the patient's `subject_id`, and `surgeries` a
+#     row per spelling of a surgery, with the repaired LOG_ID, the `operation_id`.
 #   * `patient_information` has one row per surgery (`LOG_ID`) and repeats the hospital stay on it:
 #     a stay is a patient and an admission time. The stay's events are emitted from every surgery
 #     row; MEDS-Extract merges identical events, so a stay with three surgeries has one admission.
@@ -45,10 +50,15 @@
 #     both ends). The pre-stage logs, per column, how many values it has. The tested release has two
 #     kinds: `removal_instant` values with the two-digit year 57 or 58, a placeholder and no removal
 #     time (README, "Data notes"), and a few planned ends of open medication orders (`END_DATE`).
+#   * The events of a surgery itself (procedure, ASA class, patient class, height, weight) sit at
+#     the entry to the operating room; a surgery without one (about a tenth) at the start of
+#     anesthesia, else at 23:59:59 of `SURGERY_DATE` (a date), with the text_value
+#     `ANESTHESIA_START` or `SURGERY_DATE_END_OF_DAY`. `OR_IN` and `OR_OUT` mark only real
+#     operating-room times.
 #   * Records without a time of their own (visit diagnoses, postoperative complications, the ICU
 #     flag) describe a whole stay or surgery and are placed at the stay's discharge. The two tables
-#     among them find the stay through `LOG_ID` and the patient; the pre-stage checks that a surgery
-#     names one stay.
+#     among them find the stay of their surgery in the `surgeries` side table, through `LOG_ID` and
+#     the patient; the pre-stage checks that a surgery names one stay.
 #   * The labs, medications, lines and events of a stay are repeated in the release under every
 #     surgery (`LOG_ID`) of the stay. They carry no `operation_id`, so that MEDS-Extract merges the
 #     repeats; only the events of the surgery itself and its complication records carry it.
@@ -59,7 +69,7 @@
 #     tests on categorical values (a death, a free-text complication note) read the raw column, as
 #     the other MEDS ETLs write theirs; the pre-stage stops the run if those columns are padded.
 #   * Not extracted: `patient_history` and `patient_coding` (no time and no surgery), the patient
-#     class (it can change during a stay), `NOTE_TEXT` of the procedure events (free text, filled in
+#     class group (`PATIENT_CLASS_NM` is read), `NOTE_TEXT` of the procedure events (free text, filled in
 #     210 of 640,223 rows) and the free-text columns of `patient_lda`.
 
 sources:
@@ -96,12 +106,13 @@ etl:
   # Written to `metadata/dataset.json`.
   license: MOVER data use agreement (UCI-OR Data UCI Agreement, https://mover.ics.uci.edu/download.html)
   description_uri: https://mover.ics.uci.edu/
-  # `operation_id` is the surgery, MOVER's `LOG_ID`, which links an event back to the raw tables.
-  # It is on the events of the surgery itself and on its complication records. MOVER has no
-  # identifier of the hospital stay, so there is no `hadm_id`.
+  # `operation_id` is the surgery, MOVER's `LOG_ID` (repaired where a spreadsheet wrote it in
+  # scientific notation), which links an event back to the raw tables. It is on the events of the
+  # surgery itself and on its complication records. MOVER has no identifier of the hospital stay, so
+  # there is no `hadm_id`.
   raw_source_id_columns: [operation_id]
-  # Run before convert_to_parquet: writes the `subjects`, `lab_names` and `medication_names` side
-  # tables that the tables below join (MOVER_MEDS.pre_MEDS).
+  # Run before convert_to_parquet: writes the `subjects`, `surgeries`, `lab_names` and
+  # `medication_names` side tables that the tables below join (MOVER_MEDS.pre_MEDS).
   pre_stages:
     - mover_side_tables
   # After the canonical stages, in this order:
@@ -136,6 +147,11 @@ patient_information:
       subjects:
         key: MRN
         cols: [subject_id, first_admission, age_at_first_admission]
+      # Also written by the pre-stage: the surgery's LOG_ID, repaired where a spreadsheet wrote it in
+      # scientific notation (header). It is the `operation_id` of the surgery's events.
+      surgeries:
+        key: [LOG_ID, MRN]
+        cols: [repaired_LOG_ID]
     cols:
       _adm: '$HOSP_ADMSN_TIME::"%m/%d/%y %H:%M"'
       _disch: '$HOSP_DISCH_TIME::"%m/%d/%y %H:%M"'
@@ -143,12 +159,25 @@ patient_information:
       _out_or: '$OUT_OR_DTTM::"%m/%d/%y %H:%M"'
       _an_start: '$AN_START_DATETIME::"%m/%d/%y %H:%M"'
       _an_stop: '$AN_STOP_DATETIME::"%m/%d/%y %H:%M"'
+      _surgery_date: '$SURGERY_DATE::"%m/%d/%y %H:%M"'
       adm_t: "$_adm if $_adm <= 2024-01-20 23:59:59"
       disch_t: "$_disch if $_disch <= 2024-01-20 23:59:59"
       in_or_t: "$_in_or if $_in_or <= 2024-01-20 23:59:59"
       out_or_t: "$_out_or if $_out_or <= 2024-01-20 23:59:59"
       an_start_t: "$_an_start if $_an_start <= 2024-01-20 23:59:59"
       an_stop_t: "$_an_stop if $_an_stop <= 2024-01-20 23:59:59"
+      surgery_date_t: "$_surgery_date if $_surgery_date <= 2024-01-20 23:59:59"
+      # The time of the surgery's own events (procedure, ASA class, patient class, height, weight): the
+      # entry to the operating room; where the release has none (about a tenth of the surgeries), the
+      # start of anesthesia; else the end of SURGERY_DATE, a date (always at 00:00), so that nothing is
+      # placed before it could be known. `$x == $x` holds exactly where $x is present.
+      _has_in_or: "($in_or_t == $in_or_t) ?? false"
+      _has_an_start: "($an_start_t == $an_start_t) ?? false"
+      surgery_t: "$in_or_t ?? $an_start_t ?? set_time($surgery_date_t, 23:59:59)"
+      # The text_value of those events where the time is not the entry to the operating room.
+      surgery_t_source: >-
+        "ANESTHESIA_START" if (not $_has_in_or and $_has_an_start) else
+        ("SURGERY_DATE_END_OF_DAY" if not ($_has_in_or or $_has_an_start))
       # A stay is emitted only with both of its ends, the admission no later than the discharge: an
       # admission without a discharge would leave the stay open for whatever follows it.
       stay_adm_t: "$adm_t if $disch_t >= $adm_t"
@@ -167,6 +196,7 @@ patient_information:
       _icu_flag: '(extract /(?s)\S(?:.*\S)?/ from $ICU_ADMIN_FLAG::str) ?? "UNK"'
       _anesthesia_type: '(extract /(?s)\S(?:.*\S)?/ from $PRIMARY_ANES_TYPE_NM::str) ?? "UNK"'
       _procedure: '(extract /(?s)\S(?:.*\S)?/ from $PRIMARY_PROCEDURE_NM::str) ?? "UNK"'
+      _patient_class: '(extract /(?s)\S(?:.*\S)?/ from $PATIENT_CLASS_NM::str) ?? "UNK"'
   sex:
     code: 'f"SEX//{$_sex}"'
     time: null
@@ -225,33 +255,51 @@ patient_information:
           f"Admitted to an intensive care unit during the hospital stay: {$_icu_flag}
           (MOVER patient_information.ICU_ADMIN_FLAG, recorded per surgery without a time, so it is
           placed at the hospital discharge)"
+  # OR_IN and OR_OUT only where the release has the time: the other events of a surgery fall back to
+  # another time (`surgery_t`), these do not.
   or_in:
     code: '"OR_IN"'
     time: $in_or_t
-    operation_id: $LOG_ID::str
+    operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         description: '"Patient entered the operating room (MOVER patient_information.IN_OR_DTTM)"'
   or_out:
     code: '"OR_OUT"'
     time: $out_or_t
-    operation_id: $LOG_ID::str
+    operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         description: '"Patient left the operating room (MOVER patient_information.OUT_OR_DTTM)"'
   primary_procedure:
     code: 'f"PRIMARY_PROCEDURE//{$_procedure}"'
-    time: $in_or_t
-    operation_id: $LOG_ID::str
+    time: $surgery_t
+    text_value: $surgery_t_source
+    operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         description: >-
           f"Primary procedure of the surgery: {$_procedure} (MOVER
-          patient_information.PRIMARY_PROCEDURE_NM, placed at the entry to the operating room)"
+          patient_information.PRIMARY_PROCEDURE_NM, placed at the entry to the operating room, else at
+          the start of anesthesia, else at the end of SURGERY_DATE, as the text_value says)"
+  # The patient class of the surgery's encounter (Inpatient Admission, Hospital Outpatient Surgery,
+  # Hospital Inpatient Surgery): recorded per surgery, and it can change during a stay.
+  patient_class:
+    code: 'f"PATIENT_CLASS//{$_patient_class}"'
+    time: $surgery_t
+    text_value: $surgery_t_source
+    operation_id: $repaired_LOG_ID
+    _metadata:
+      _self:
+        description: >-
+          f"Patient class of the surgery: {$_patient_class} (MOVER patient_information.PATIENT_CLASS_NM,
+          placed at the entry to the operating room, else at the start of anesthesia, else at the end
+          of SURGERY_DATE, as the text_value says)"
   asa:
     code: 'f"ASA//{$_asa}"'
-    time: $in_or_t
-    operation_id: $LOG_ID::str
+    time: $surgery_t
+    text_value: $surgery_t_source
+    operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         # The classes paraphrase the ASA Physical Status Classification System (American Society
@@ -273,7 +321,7 @@ patient_information:
   anesthesia_type:
     code: 'f"ANESTHESIA_TYPE//{$_anesthesia_type}"'
     time: $an_start_t
-    operation_id: $LOG_ID::str
+    operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         description: >-
@@ -285,39 +333,43 @@ patient_information:
   anesthesia_start:
     code: '"ANESTHESIA//START"'
     time: $an_start_t
-    operation_id: $LOG_ID::str
+    operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         description: '"Start of anesthesia (MOVER patient_information.AN_START_DATETIME)"'
   anesthesia_end:
     code: '"ANESTHESIA//END"'
     time: $an_stop_t
-    operation_id: $LOG_ID::str
+    operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         description: '"End of anesthesia (MOVER patient_information.AN_STOP_DATETIME)"'
   height:
     code: '"HEIGHT" if $height_cm > 0'
-    time: $in_or_t
+    time: $surgery_t
     numeric_value: $height_cm
-    operation_id: $LOG_ID::str
+    text_value: $surgery_t_source
+    operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         description: >-
           "Body height in centimetres, recorded for the surgery (MOVER patient_information.HEIGHT,
-          feet and inches converted; placed at the entry to the operating room)"
+          feet and inches converted; placed at the entry to the operating room, else at the start of
+          anesthesia, else at the end of SURGERY_DATE, as the text_value says)"
         # The release writes the height in feet and inches (5' 7.5); `_table.cols` converts it.
         unit: '"cm"'
   weight:
     code: '"WEIGHT" if $weight_kg > 0'
-    time: $in_or_t
+    time: $surgery_t
     numeric_value: $weight_kg
-    operation_id: $LOG_ID::str
+    text_value: $surgery_t_source
+    operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         description: >-
           "Body weight in kilograms, recorded for the surgery (MOVER patient_information.WEIGHT,
-          ounces converted; placed at the entry to the operating room)"
+          ounces converted; placed at the entry to the operating room, else at the start of
+          anesthesia, else at the end of SURGERY_DATE, as the text_value says)"
         # The release writes the weight in ounces, EPIC's unit; `_table.cols` converts it (README,
         # "Data notes", gives the share of values that are plausible body weights in kilograms).
         unit: '"kg"'
@@ -396,17 +448,19 @@ patient_medications:
       # The dose unit as the code's last segment, stripped; `UNK` if missing or blank (see patient_labs).
       _dose_unit: '(extract /(?s)\S(?:.*\S)?/ from $DOSE_UNIT_NM::str) ?? "UNK"'
       _action: '(extract /(?s)\S(?:.*\S)?/ from $MAR_ACTION_NM::str) ?? "UNK"'
+      _route: '(extract /(?s)\S(?:.*\S)?/ from $MED_ROUTE_NM::str) ?? "UNK"'
   medication_administration:
-    # numeric_value is the dose of the action (ADMIN_SIG) in the unit that ends the code.
-    code: 'f"MEDICATION_ADMINISTRATION//{$_medication_id ?? ''UNK''}//{$_action}//{$_dose_unit}"'
+    # numeric_value is the dose of the action (ADMIN_SIG) in the unit that ends the code. The route
+    # comes before the unit, so that the unit stays the code's last part.
+    code: 'f"MEDICATION_ADMINISTRATION//{$_medication_id ?? ''UNK''}//{$_action}//{$_route}//{$_dose_unit}"'
     time: $action_t
     numeric_value: $ADMIN_SIG::?float64
     _metadata:
       _self:
         description: >-
-          f"Medication administration record: {$description ?? 'UNK'}; action: {$_action}
-          (MOVER patient_medications.MEDICATION_NM of the MEDICATION_ID, MAR_ACTION_NM, at
-          MED_ACTION_TIME). numeric_value is the dose (patient_medications.ADMIN_SIG)"
+          f"Medication administration record: {$description ?? 'UNK'}; action: {$_action}; route:
+          {$_route} (MOVER patient_medications.MEDICATION_NM of the MEDICATION_ID, MAR_ACTION_NM,
+          MED_ROUTE_NM, at MED_ACTION_TIME). numeric_value is the dose (patient_medications.ADMIN_SIG)"
         unit: $DOSE_UNIT_NM::str
   # A medication order is two codes, `MEDICATION//START//<id>` and `MEDICATION//END//<id>`, the
   # spelling the MEDS ETLs use for an order and for the two ends of an interval. ORDERING_DATE,
@@ -516,14 +570,16 @@ patient_visit:
         left_on: mrn
         right_on: MRN
         cols: [subject_id]
-      # The stay of the row's surgery. patient_information repeats some surgery rows, so the join
-      # must aggregate. `min` over these "%m/%d/%y %H:%M" texts is not chronological; it only folds
-      # the repeats, because all rows of a surgery give the same admission and discharge time: the
-      # pre-stage checks that and stops the run otherwise.
-      patient_information:
+      # The stay of the row's surgery, as patient_information writes its times, from the pre-stage's
+      # `surgeries` side table: one row per LOG_ID and MRN as this table spells them (a spreadsheet
+      # wrote some in scientific notation, header), found through the repaired ids. It holds the
+      # smallest time text of the surgery's rows, which only folds the repeats, because all rows of a
+      # surgery give the same admission and discharge time: the pre-stage checks that and stops the
+      # run otherwise.
+      surgeries:
         left_on: [LOG_ID, mrn]
         right_on: [LOG_ID, MRN]
-        cols: { HOSP_ADMSN_TIME: min, HOSP_DISCH_TIME: min }
+        cols: [HOSP_ADMSN_TIME, HOSP_DISCH_TIME]
     cols:
       # The discharge of the stay as patient_information emits it: both ends by the release date,
       # the admission no later than the discharge.
@@ -563,10 +619,10 @@ patient_post_op_complications:
       subjects:
         key: MRN
         cols: [subject_id]
-      # As in patient_visit: `min` only folds the repeated rows of a surgery (checked by the pre-stage).
-      patient_information:
+      # As in patient_visit, with the repaired LOG_ID, the `operation_id`.
+      surgeries:
         key: [LOG_ID, MRN]
-        cols: { HOSP_ADMSN_TIME: min, HOSP_DISCH_TIME: min }
+        cols: [repaired_LOG_ID, HOSP_ADMSN_TIME, HOSP_DISCH_TIME]
     cols:
       # As in patient_visit: the discharge of the stay as patient_information emits it.
       _adm: '$HOSP_ADMSN_TIME::"%m/%d/%y %H:%M"'
@@ -581,7 +637,7 @@ patient_post_op_complications:
     # A row without an element is kept (element UNK).
     code: 'f"POSTOP_COMPLICATION//{$_element}//{$_value}" if ($Element_abbr ?? "") != "Other"'
     time: $stay_disch_t
-    operation_id: $LOG_ID::str
+    operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         description: >-
@@ -592,7 +648,7 @@ patient_post_op_complications:
     code: '"POSTOP_COMPLICATION//Other" if $Element_abbr == "Other"'
     time: $stay_disch_t
     text_value: $SMRTDTA_ELEM_VALUE::str
-    operation_id: $LOG_ID::str
+    operation_id: $repaired_LOG_ID
     _metadata:
       _self:
         description: >-

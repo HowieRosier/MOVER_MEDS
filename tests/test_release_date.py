@@ -86,11 +86,13 @@ LATE_ROWS = {
          "PATIENT_CLASS_NM": "Inpatient Admission", "PRIMARY_PROCEDURE_NM": "HERNIA",
          "IN_OR_DTTM": "1/10/24 9:00", "OUT_OR_DTTM": "1/10/24 10:00", "AN_START_DATETIME": "1/10/24 8:50",
          "AN_STOP_DATETIME": "1/10/24 10:10"},
-        # A patient whose only stay lies in 2058: no stay, and no birth dated from it; the sex remains.
+        # A patient whose only stay lies in 2058: no stay, and no birth dated from it; nor does its surgery,
+        # dated in 2058 without an operating-room or anesthesia time, give an event. The sex remains.
         {"LOG_ID": "L21", "MRN": LATE_ONLY, "DISCH_DISP": "Home Routine", "HOSP_ADMSN_TIME": "3/1/58 8:00",
          "HOSP_DISCH_TIME": "3/5/58 9:00", "LOS": "4.0", "ICU_ADMIN_FLAG": "No", "BIRTH_DATE": "40",
          "SEX": "Female", "PRIMARY_ANES_TYPE_NM": "MAC", "ASA_RATING_C": "1.0", "ASA_RATING": "Healthy",
-         "PRIMARY_PROCEDURE_NM": "HERNIA"},
+         "PRIMARY_PROCEDURE_NM": "HERNIA", "SURGERY_DATE": "3/1/58 0:00",
+         "PATIENT_CLASS_NM": "Hospital Outpatient Surgery"},
     ],
     # The diagnosis and the complication record of the surgery whose stay ends after the release date.
     "patient_visit": [{"LOG_ID": "L20", "mrn": LATE, "diagnosis_code": "401.9", "dx_name": "Hypertension"}],
@@ -104,7 +106,7 @@ LATE_ROWS = {
 #: The events the made-up rows of subject 10 add: (time, code).
 ADDED_TO_SUBJECT = [
     (datetime(2022, 9, 3, 10, 0), "LDA//START//PICC Line//PICC"),
-    (datetime(2022, 9, 3, 10, 30), "MEDICATION_ADMINISTRATION//300//Given//Units"),
+    (datetime(2022, 9, 3, 10, 30), "MEDICATION_ADMINISTRATION//300//Given//SubCUTAneous//Units"),
     (datetime(2022, 9, 3, 11, 0), "LDA//START//Implanted Port//Port"),
     (datetime(2022, 9, 3, 12, 0), "LDA//START//Drain//Stent"),
     (datetime(2022, 9, 3, 23, 59, 59), "MEDICATION//START//300"),
@@ -190,6 +192,7 @@ def test_a_stay_that_ends_after_the_release_date_gives_no_stay_events(builds):
         "MEDS_BIRTH",
         "OR_IN",
         "OR_OUT",
+        "PATIENT_CLASS//Inpatient Admission",
         "PRIMARY_PROCEDURE//HERNIA",
         "SEX//Male",
         "WEIGHT",
@@ -216,6 +219,7 @@ def test_the_pre_stage_counts_the_late_times_of_every_column(late_release: Path,
             "OUT_OR_DTTM": 0,
             "AN_START_DATETIME": 0,
             "AN_STOP_DATETIME": 0,
+            "SURGERY_DATE": few,
         },
         "patient_labs": {"Collection Datetime": few},
         "patient_medications": {"ORDERING_DATE": 0, "START_DATE": 0, "END_DATE": few, "MED_ACTION_TIME": few},

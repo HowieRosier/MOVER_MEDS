@@ -12,7 +12,15 @@ import yaml
 from conftest import RAW_VERSION
 from MEDS_extract.config import MessyConfig
 
-from MOVER_MEDS.pre_MEDS import COMPARED_AS_RECORDED, NAME_TABLES, OTHER_TABLES, STAGE_NAME, STAY_TABLE
+from MOVER_MEDS.pre_MEDS import (
+    COMPARED_AS_RECORDED,
+    NAME_TABLES,
+    OTHER_TABLES,
+    STAGE_NAME,
+    STAY_TABLE,
+    SURGERY_TABLE,
+    SURGERY_TABLES,
+)
 
 #: Raw table -> its patient column, as the pre-stage reads them.
 MRN_COLUMNS = {STAY_TABLE: "MRN", **OTHER_TABLES}
@@ -67,8 +75,8 @@ def test_the_pre_stage_and_its_side_tables_are_wired():
         if table not in NOT_TABLES
         for target in blocks.get("_table", {}).get("joins", {})
     }
-    # Every side table the pre-stage writes is joined, and nothing else but a raw table is.
-    assert joined == {"subjects", *NAME_TABLES, "patient_information"}
+    # Every side table the pre-stage writes is joined, and nothing else is.
+    assert joined == {"subjects", SURGERY_TABLE, *NAME_TABLES}
     # Every table joins `subjects` on the patient column the pre-stage reads for it.
     for table, column in MRN_COLUMNS.items():
         join = raw[table]["_table"]["joins"]["subjects"]
@@ -76,6 +84,23 @@ def test_the_pre_stage_and_its_side_tables_are_wired():
             column,
             "MRN",
         )
+    # The tables that join `surgeries` do so on the ids as they spell them, which is how the pre-stage keys
+    # it, and take the surgery's LOG_ID from it, repaired, wherever they emit an `operation_id`.
+    for table, column in SURGERY_TABLES.items():
+        join = raw[table]["_table"]["joins"][SURGERY_TABLE]
+        assert (join.get("left_on", join.get("key")), join.get("right_on", join.get("key"))) == (
+            ["LOG_ID", column],
+            ["LOG_ID", "MRN"],
+        )
+        ids = {block.get("operation_id") for name, block in raw[table].items() if not name.startswith("_")}
+        assert ids <= {"$repaired_LOG_ID", None}
+    assert not [
+        table
+        for table, blocks in raw.items()
+        if table not in NOT_TABLES and table not in SURGERY_TABLES
+        for name, block in blocks.items()
+        if not name.startswith("_") and block.get("operation_id")
+    ]
 
 
 def _strings(node) -> list[str]:
@@ -159,8 +184,9 @@ def test_every_time_the_spec_parses_is_missing_after_the_release_date():
 def test_no_event_time_is_a_bare_date_column():
     """A raw date without a time of day must not become an event time as it is (it would sit at 00:00).
 
-    The raw columns that hold dates are the three order dates of `patient_medications` (always) and the
-    LDA instants (when recorded at exactly 00:00); the spec moves all of them to 23:59:59 of their day.
+    The raw columns that hold dates are the three order dates of `patient_medications` (always),
+    `SURGERY_DATE` of `patient_information` (always) and the LDA instants (when recorded at exactly 00:00);
+    the spec moves all of them to 23:59:59 of their day.
     """
     raw = _raw()
     meds = raw["patient_medications"]
@@ -177,3 +203,10 @@ def test_no_event_time_is_a_bare_date_column():
     cols = lda["_table"]["cols"]
     assert "$_p_end" in cols["placement_t"] and "$_r_end" in cols["removal_t"]
     assert cols["_p_end"] == "set_time($p_t, 23:59:59)" and cols["_r_end"] == "set_time($r_t, 23:59:59)"
+    info = raw["patient_information"]
+    readers = {name for name, block in info.items() if "surgery_date_t" in str(block)}
+    assert readers == {"_table"}  # only through `surgery_t`, where it is the last fallback, at 23:59:59
+    assert info["_table"]["cols"]["surgery_t"].endswith("?? set_time($surgery_date_t, 23:59:59)")
+    assert [s for s in _strings(info["_table"]["cols"]) if "$surgery_date_t" in s] == [
+        info["_table"]["cols"]["surgery_t"]
+    ]

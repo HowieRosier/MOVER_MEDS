@@ -16,7 +16,7 @@ import polars as pl
 import pytest
 from conftest import ORPHAN, P
 
-from MOVER_MEDS import pre_MEDS
+from MOVER_MEDS import ids, pre_MEDS
 from MOVER_MEDS.pre_MEDS import write_side_tables
 
 
@@ -24,8 +24,9 @@ def _digests(folder: Path) -> dict[str, str]:
     return {fp.name: hashlib.sha256(fp.read_bytes()).hexdigest() for fp in sorted(folder.iterdir())}
 
 
-def test_docstring_examples():
-    result = doctest.testmod(pre_MEDS)
+@pytest.mark.parametrize("module", [pre_MEDS, ids])
+def test_docstring_examples(module):
+    result = doctest.testmod(module)
     assert result.attempted > 0 and result.failed == 0
 
 
@@ -36,6 +37,7 @@ def test_the_stage_writes_only_the_side_tables_and_leaves_the_release_alone(raw_
         "lab_names.parquet",
         "medication_names.parquet",
         "subjects.parquet",
+        "surgeries.parquet",
     ]
     assert sorted(fp.name for fp in (tmp_path / "stage").iterdir()) == sorted(fp.name for fp in written)
     assert _digests(raw_dir) == before
@@ -46,6 +48,7 @@ def test_subjects_are_numbered_by_mrn_and_carry_the_first_admission(raw_dir: Pat
     subjects = pl.read_parquet(tmp_path / "stage" / "subjects.parquet").sort("subject_id")
     # The patients of patient_information; ORPHAN, whose id sorts first, is in other tables only.
     assert subjects["MRN"].to_list() == P and subjects["subject_id"].to_list() == list(range(1, len(P) + 1))
+    assert subjects["repaired_MRN"].to_list() == P  # no id of the synthetic release needs repair
     assert ORPHAN not in subjects["MRN"].to_list()
     first = dict(
         zip(
@@ -159,14 +162,24 @@ def test_the_rows_of_patients_outside_the_cohort_are_counted(raw_dir: Path, tmp_
         write_side_tables(raw_dir, tmp_path / "stage")
     lines = [r.getMessage() for r in caplog.records]
     # ORPHAN has one lab row and one visit row; small counts are not logged as numbers.
+    prefix = (
+        "by patient (a row whose patient is not in patient_information is not converted; an MRN in "
+        "scientific notation is repaired first): "
+    )
+    few = "fewer than 20"
     assert (
-        "Rows of patient_labs whose patient is not in patient_information (not converted): "
-        "{'rows': 'fewer than 20', 'rows_outside': 'fewer than 20', 'patients_outside': 'fewer than 20'}"
-        in lines
+        f"Rows of patient_labs {prefix}{{'rows': '{few}', 'rows_with_a_repaired_mrn': 0, 'rows_outside': "
+        f"'{few}', 'patients_outside': '{few}', 'rows_outside_in_scientific_notation': 0}}" in lines
     )
     assert (
-        "Rows of patient_lda whose patient is not in patient_information (not converted): "
-        "{'rows': 'fewer than 20', 'rows_outside': 0, 'patients_outside': 0}" in lines
+        f"Rows of patient_lda {prefix}{{'rows': '{few}', 'rows_with_a_repaired_mrn': 0, 'rows_outside': 0, "
+        "'patients_outside': 0, 'rows_outside_in_scientific_notation': 0}" in lines
+    )
+    assert (
+        "MRNs a spreadsheet wrote in scientific notation (distinct spellings in the tables the config reads; "
+        "one that is not repaired stays as it is): {'in_scientific_notation': 0, 'repaired_by_value': 0, "
+        "'repaired_through_the_other_id': 0, 'ambiguous': 0, 'without_a_match': 0, "
+        "'standing_for_several_ids': 0}" in lines
     )
     assert any(
         line.startswith("Surgeries of patient_information: {'surgeries': 'fewer than 20'") for line in lines

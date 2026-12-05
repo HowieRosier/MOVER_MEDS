@@ -61,9 +61,11 @@ When you run this, the program will:
 2. Run the spec's pre-stage, `mover_side_tables` (this package's
     [`pre_MEDS.py`](src/MOVER_MEDS/pre_MEDS.py)). It checks the facts about the release that the spec relies
     on, and stops the run with an error if one does not hold (see
-    [How this ETL is defined](#how-this-etl-is-defined)). Then it writes three small side tables the spec
+    [How this ETL is defined](#how-this-etl-is-defined)). Then it writes four small side tables the spec
     joins into `$MEDS_OUTPUT_DIR/mover_side_tables`: `subjects` (an integer `subject_id` for every patient of
-    `patient_information`, with the inputs of `MEDS_BIRTH`), `lab_names` and `medication_names` (one name per
+    `patient_information`, under each spelling of its `MRN`, with the inputs of `MEDS_BIRTH`; see
+    [Data notes](#data-notes) on the spellings), `surgeries` (the repaired `LOG_ID` and the hospital stay of
+    every surgery), `lab_names` and `medication_names` (one name per
     lab code and per medication id). The raw folder is never modified.
 3. Build the MEDS cohort from the seven tables the spec reads and write it to `$MEDS_OUTPUT_DIR` (`data/`
     and `metadata/`). All transformations and joins are declared in
@@ -152,17 +154,20 @@ name `MOVER`, which is what makes `spec=MOVER` work; the suMEDS rules,
 [`src/MOVER_MEDS/sumeds_rules.yaml`](src/MOVER_MEDS/sumeds_rules.yaml), under the same name in suMEDS's
 `sumeds.rules` group; and the pre-stage as the MEDS-Transforms stage `mover_side_tables`.
 
-The pre-stage exists because MESSY cannot reduce a table over its own rows. Three things need such a
-reduction: the integer `subject_id` of a patient (MOVER's patient id, `MRN`, is a string), the inputs of
-`MEDS_BIRTH` (the patient's first admission and the age recorded on it), and one name per lab code and
-medication id (the release writes the name on every row, with several spellings for some codes). Before it
-writes anything, the stage also checks three facts the spec relies on, and stops the run if one does not
-hold: the rows of a hospital stay agree on its discharge, no stay ends before it starts and a patient's
-stays do not overlap (at most 0.1 % of the stays may break one of these); every surgery names one stay;
-and the two columns the spec compares with fixed texts, `DISCH_DISP` and `Element_abbr`, have no blanks
-around their values. Its log lines count the stays, the surgeries, per table the rows of patients outside
-the cohort, and per time column the values after the release date, which the spec treats as missing (see
-[Modelling choices and caveats](#modelling-choices-and-caveats)).
+The pre-stage exists because MESSY cannot reduce a table over its own rows. Four things need such a
+reduction: the repair of the ids a spreadsheet rewrote in scientific notation (a spelling is matched against
+the intact ids of every table; [`ids.py`](src/MOVER_MEDS/ids.py), see [Data notes](#data-notes)), the integer
+`subject_id` of a patient (MOVER's patient id, `MRN`, is a string), the inputs of `MEDS_BIRTH` (the
+patient's first admission and the age recorded on it), and one name per lab code and medication id (the
+release writes the name on every row, with several spellings for some codes). Before it writes anything,
+the stage also checks four facts the spec relies on, and stops the run if one does not hold: a patient id in
+scientific notation stands for one patient; the rows of a hospital stay agree on its discharge, no stay ends
+before it starts and a patient's stays do not overlap (at most 0.1 % of the stays may break one of these);
+every surgery names one stay; and the two columns the spec compares with fixed texts, `DISCH_DISP` and
+`Element_abbr`, have no blanks around their values. Its log lines count the ids in scientific notation and
+how they were repaired, the stays, the surgeries, per table the rows kept by repairing their patient id and
+the rows of patients outside the cohort, and per time column the values after the release date, which the
+spec treats as missing (see [Modelling choices and caveats](#modelling-choices-and-caveats)).
 
 After the canonical stages, the spec runs suMEDS's post-stages, in this order:
 
@@ -187,51 +192,54 @@ or blank `diagnosis_code` gives no `DIAGNOSIS//ICD//…` event but a `DIAGNOSIS/
 the release's, unless the table says otherwise; a time after the release date is missing, so it times no
 event.
 
-| Table and block                                     | Code                                                                                    | Time                                                                                                          | Value                                                                              | `operation_id` |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- | -------------- |
-| `patient_information` `sex`                         | `SEX//{SEX}`                                                                            | none (static)                                                                                                 |                                                                                    |                |
-| `patient_information` `birth`                       | `MEDS_BIRTH`                                                                            | the first admission with an age, minus (that age + half a year)                                               |                                                                                    |                |
-| `patient_information` `hospital_admission`          | `HOSPITAL_ADMISSION`                                                                    | `HOSP_ADMSN_TIME`, if the stay has a discharge time no earlier                                                |                                                                                    |                |
-| `patient_information` `hospital_discharge`          | `HOSPITAL_DISCHARGE//{DISCH_DISP}`                                                      | `HOSP_DISCH_TIME`, if no earlier than the admission                                                           | `LOS`, the length of the stay in days                                              |                |
-| `patient_information` `death`                       | `MEDS_DEATH`, if `DISCH_DISP` is `Expired` or `Coroner`                                 | as the discharge                                                                                              |                                                                                    |                |
-| `patient_information` `icu_flag`                    | `ICU_ADMISSION_FLAG//{ICU_ADMIN_FLAG}`                                                  | as the discharge                                                                                              |                                                                                    |                |
-| `patient_information` `or_in`, `or_out`             | `OR_IN`, `OR_OUT`                                                                       | `IN_OR_DTTM`, `OUT_OR_DTTM`                                                                                   |                                                                                    | `LOG_ID`       |
-| `patient_information` `primary_procedure`           | `PRIMARY_PROCEDURE//{PRIMARY_PROCEDURE_NM}`                                             | `IN_OR_DTTM`                                                                                                  |                                                                                    | `LOG_ID`       |
-| `patient_information` `asa`                         | `ASA//{ASA_RATING_C}` (the class as a whole number)                                     | `IN_OR_DTTM`                                                                                                  |                                                                                    | `LOG_ID`       |
-| `patient_information` `anesthesia_type`             | `ANESTHESIA_TYPE//{PRIMARY_ANES_TYPE_NM}`                                               | `AN_START_DATETIME`                                                                                           |                                                                                    | `LOG_ID`       |
-| `patient_information` `anesthesia_start`, `_end`    | `ANESTHESIA//START`, `ANESTHESIA//END`                                                  | `AN_START_DATETIME`, `AN_STOP_DATETIME`                                                                       |                                                                                    | `LOG_ID`       |
-| `patient_information` `height`, `weight`            | `HEIGHT`, `WEIGHT`                                                                      | `IN_OR_DTTM`                                                                                                  | centimetres (from feet and inches), kilograms (from ounces)                        | `LOG_ID`       |
-| `patient_labs` `lab`                                | `LAB//{Lab Code}//{Measurement Units}`                                                  | `Collection Datetime` (the specimen collection)                                                               | `Observation Value` as a number; as recorded in `text_value` if it is not a number |                |
-| `patient_medications` `medication_administration`   | `MEDICATION_ADMINISTRATION//{MEDICATION_ID}//{MAR_ACTION_NM}//{DOSE_UNIT_NM}`           | `MED_ACTION_TIME`                                                                                             | `ADMIN_SIG`, the dose                                                              |                |
-| `patient_medications` `medication_start`            | `MEDICATION//START//{MEDICATION_ID}`                                                    | 23:59:59 of `START_DATE`, or of `ORDERING_DATE` if that is later                                              |                                                                                    |                |
-| `patient_medications` `medication_end`              | `MEDICATION//END//{MEDICATION_ID}`                                                      | 23:59:59 of `END_DATE`; no event if it is before the start                                                    |                                                                                    |                |
-| `patient_lda` `placement`                           | `LDA//START//{Line_Group_Name}//{flo_meas_name}`                                        | `placement_instant`; at exactly 00:00, 23:59:59 of that day, or the removal if that has a time later that day | `text_value` `MOVED_TO_END_OF_DAY` if moved                                        |                |
-| `patient_lda` `removal`                             | `LDA//END//{Line_Group_Name}//{flo_meas_name}`                                          | `removal_instant`; at exactly 00:00, 23:59:59 of that day                                                     | `text_value` `MOVED_TO_END_OF_DAY` if moved                                        |                |
-| `patient_procedure events` `procedure_event`        | `PROCEDURE_EVENT//{EVENT_DISPLAY_NAME}`                                                 | `EVENT_TIME`                                                                                                  |                                                                                    |                |
-| `patient_visit` `diagnosis_icd9`                    | `DIAGNOSIS//ICD//9CM//{diagnosis_code}` (rows with a code)                              | the discharge of the surgery's stay                                                                           | `text_value`: `dx_name` as recorded                                                |                |
-| `patient_visit` `diagnosis_name`                    | `DIAGNOSIS//NAME//{dx_name}` (rows without a code)                                      | the discharge of the surgery's stay                                                                           |                                                                                    |                |
-| `patient_post_op_complications` `complication`      | `POSTOP_COMPLICATION//{Element_abbr}//{SMRTDTA_ELEM_VALUE}` (every element but `Other`) | the discharge of the surgery's stay                                                                           |                                                                                    | `LOG_ID`       |
-| `patient_post_op_complications` `complication_note` | `POSTOP_COMPLICATION//Other`                                                            | the discharge of the surgery's stay                                                                           | `text_value`: the free-text note (`SMRTDTA_ELEM_VALUE`)                            | `LOG_ID`       |
+| Table and block                                     | Code                                                                                          | Time                                                                                                          | Value                                                                                            | `operation_id` |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------- |
+| `patient_information` `sex`                         | `SEX//{SEX}`                                                                                  | none (static)                                                                                                 |                                                                                                  |                |
+| `patient_information` `birth`                       | `MEDS_BIRTH`                                                                                  | the first admission with an age, minus (that age + half a year)                                               |                                                                                                  |                |
+| `patient_information` `hospital_admission`          | `HOSPITAL_ADMISSION`                                                                          | `HOSP_ADMSN_TIME`, if the stay has a discharge time no earlier                                                |                                                                                                  |                |
+| `patient_information` `hospital_discharge`          | `HOSPITAL_DISCHARGE//{DISCH_DISP}`                                                            | `HOSP_DISCH_TIME`, if no earlier than the admission                                                           | `LOS`, the length of the stay in days                                                            |                |
+| `patient_information` `death`                       | `MEDS_DEATH`, if `DISCH_DISP` is `Expired` or `Coroner`                                       | as the discharge                                                                                              |                                                                                                  |                |
+| `patient_information` `icu_flag`                    | `ICU_ADMISSION_FLAG//{ICU_ADMIN_FLAG}`                                                        | as the discharge                                                                                              |                                                                                                  |                |
+| `patient_information` `or_in`, `or_out`             | `OR_IN`, `OR_OUT`                                                                             | `IN_OR_DTTM`, `OUT_OR_DTTM`                                                                                   |                                                                                                  | `LOG_ID`       |
+| `patient_information` `primary_procedure`           | `PRIMARY_PROCEDURE//{PRIMARY_PROCEDURE_NM}`                                                   | the surgery's time: `IN_OR_DTTM`, else `AN_START_DATETIME`, else 23:59:59 of `SURGERY_DATE`                   | `text_value` `ANESTHESIA_START` or `SURGERY_DATE_END_OF_DAY` where a fallback is used            | `LOG_ID`       |
+| `patient_information` `patient_class`               | `PATIENT_CLASS//{PATIENT_CLASS_NM}`                                                           | the surgery's time                                                                                            | as `primary_procedure`                                                                           | `LOG_ID`       |
+| `patient_information` `asa`                         | `ASA//{ASA_RATING_C}` (the class as a whole number)                                           | the surgery's time                                                                                            | as `primary_procedure`                                                                           | `LOG_ID`       |
+| `patient_information` `anesthesia_type`             | `ANESTHESIA_TYPE//{PRIMARY_ANES_TYPE_NM}`                                                     | `AN_START_DATETIME`                                                                                           |                                                                                                  | `LOG_ID`       |
+| `patient_information` `anesthesia_start`, `_end`    | `ANESTHESIA//START`, `ANESTHESIA//END`                                                        | `AN_START_DATETIME`, `AN_STOP_DATETIME`                                                                       |                                                                                                  | `LOG_ID`       |
+| `patient_information` `height`, `weight`            | `HEIGHT`, `WEIGHT`                                                                            | the surgery's time                                                                                            | centimetres (from feet and inches), kilograms (from ounces); `text_value` as `primary_procedure` | `LOG_ID`       |
+| `patient_labs` `lab`                                | `LAB//{Lab Code}//{Measurement Units}`                                                        | `Collection Datetime` (the specimen collection)                                                               | `Observation Value` as a number; as recorded in `text_value` if it is not a number               |                |
+| `patient_medications` `medication_administration`   | `MEDICATION_ADMINISTRATION//{MEDICATION_ID}//{MAR_ACTION_NM}//{MED_ROUTE_NM}//{DOSE_UNIT_NM}` | `MED_ACTION_TIME`                                                                                             | `ADMIN_SIG`, the dose                                                                            |                |
+| `patient_medications` `medication_start`            | `MEDICATION//START//{MEDICATION_ID}`                                                          | 23:59:59 of `START_DATE`, or of `ORDERING_DATE` if that is later                                              |                                                                                                  |                |
+| `patient_medications` `medication_end`              | `MEDICATION//END//{MEDICATION_ID}`                                                            | 23:59:59 of `END_DATE`; no event if it is before the start                                                    |                                                                                                  |                |
+| `patient_lda` `placement`                           | `LDA//START//{Line_Group_Name}//{flo_meas_name}`                                              | `placement_instant`; at exactly 00:00, 23:59:59 of that day, or the removal if that has a time later that day | `text_value` `MOVED_TO_END_OF_DAY` if moved                                                      |                |
+| `patient_lda` `removal`                             | `LDA//END//{Line_Group_Name}//{flo_meas_name}`                                                | `removal_instant`; at exactly 00:00, 23:59:59 of that day                                                     | `text_value` `MOVED_TO_END_OF_DAY` if moved                                                      |                |
+| `patient_procedure events` `procedure_event`        | `PROCEDURE_EVENT//{EVENT_DISPLAY_NAME}`                                                       | `EVENT_TIME`                                                                                                  |                                                                                                  |                |
+| `patient_visit` `diagnosis_icd9`                    | `DIAGNOSIS//ICD//9CM//{diagnosis_code}` (rows with a code)                                    | the discharge of the surgery's stay                                                                           | `text_value`: `dx_name` as recorded                                                              |                |
+| `patient_visit` `diagnosis_name`                    | `DIAGNOSIS//NAME//{dx_name}` (rows without a code)                                            | the discharge of the surgery's stay                                                                           |                                                                                                  |                |
+| `patient_post_op_complications` `complication`      | `POSTOP_COMPLICATION//{Element_abbr}//{SMRTDTA_ELEM_VALUE}` (every element but `Other`)       | the discharge of the surgery's stay                                                                           |                                                                                                  | `LOG_ID`       |
+| `patient_post_op_complications` `complication_note` | `POSTOP_COMPLICATION//Other`                                                                  | the discharge of the surgery's stay                                                                           | `text_value`: the free-text note (`SMRTDTA_ELEM_VALUE`)                                          | `LOG_ID`       |
 
 The stay's events (admission, discharge, death, ICU flag) are emitted from every surgery row of the stay, and
 MEDS-Extract merges identical events, so a stay with three surgeries has one admission. The two untimed
 tables find the stay of a row's surgery through `LOG_ID` and the patient; a row whose surgery has no such
-stay gets no time and no event. On the full release the build has 26,341,948 events of 39,685 subjects. The
-largest families are `LAB` (10,417,480 events), `MEDICATION_ADMINISTRATION` (9,632,170) and `MEDICATION`
-(2,137,116 order starts and 2,179,007 order ends).
+stay gets no time and no event. On the full release the build has 26,442,959 events of 39,683 subjects. The
+largest families are `LAB` (10,421,598 events), `MEDICATION_ADMINISTRATION` (9,638,193) and `MEDICATION`
+(2,138,130 order starts and 2,180,055 order ends).
 
 ### Identifiers
 
 - **`subject_id`** is the patient's rank (from 1) in the sorted list of the distinct `MRN`s of
-    `patient_information`. MOVER's `MRN`s are already hashed by the dataset's authors; the map from `MRN` to
-    `subject_id` is the pre-stage's `subjects` table, which a successful run deletes (see [Usage](#usage)).
-- **`operation_id`** is the surgery, MOVER's `LOG_ID`, as text. It is on the events of the surgery itself
-    (`OR_IN`, `OR_OUT`, `PRIMARY_PROCEDURE`, `ASA`, `ANESTHESIA_TYPE`, `ANESTHESIA//START`, `ANESTHESIA//END`,
-    `HEIGHT`, `WEIGHT`) and on its complication records: 571,535 events on the full release. It links an
-    event back to the raw tables. The release repeats the rows of labs, medications, lines, drains and
-    airways, and procedure events under the surgeries (`LOG_ID`s) of a stay (29,079,344 lab rows give
-    10,417,480 lab events); these events carry no `operation_id`, so that MEDS-Extract merges the repeats.
-    The visit diagnoses carry none either.
+    `patient_information`, with the `MRN`s a spreadsheet rewrote in scientific notation repaired (see
+    [Data notes](#data-notes)). MOVER's `MRN`s are already hashed by the dataset's authors; the map from `MRN`,
+    as each table writes it, to `subject_id` is the pre-stage's `subjects` table (with the repaired `MRN` in
+    `repaired_MRN`), which a successful run deletes (see [Usage](#usage)).
+- **`operation_id`** is the surgery, MOVER's `LOG_ID`, as text, repaired where a spreadsheet rewrote it in
+    scientific notation. It is on the events of the surgery itself (`OR_IN`, `OR_OUT`, `PRIMARY_PROCEDURE`,
+    `PATIENT_CLASS`, `ASA`, `ANESTHESIA_TYPE`, `ANESTHESIA//START`, `ANESTHESIA//END`, `HEIGHT`, `WEIGHT`) and
+    on its complication records: 660,194 events on the full release. It links an event back to the raw tables. The
+    release repeats the rows of labs, medications, lines, drains and airways, and procedure events under the
+    surgeries (`LOG_ID`s) of a stay (29,079,344 lab rows give 10,421,598 lab events); these events carry no
+    `operation_id`, so that MEDS-Extract merges the repeats. The visit diagnoses carry none either.
 - **No `hadm_id`.** `hadm_id` is the name the MIMIC-IV ETL and the other MEDS ETLs give the hospital
     encounter's own identifier ([alignEHR#55](https://github.com/rvandewater/alignEHR/issues/55)). MOVER has
     none: `LOG_ID` identifies one surgery (MOVER's documentation calls it "a single patient encounter"), and a
@@ -243,7 +251,7 @@ largest families are `LAB` (10,417,480 events), `MEDICATION_ADMINISTRATION` (9,6
 
 ## Code metadata
 
-`metadata/codes.parquet` describes every code. On the full release it has 75,554 codes, 52,706 of which occur
+`metadata/codes.parquet` describes every code. On the full release it has 91,947 codes, 61,279 of which occur
 in the data.
 
 - **`description`**: every event block but the ICD-9-CM diagnoses has a `_self` template that restates the
@@ -321,7 +329,7 @@ appended after them. For MOVER it adds:
     digits, `V` and two digits, or `E` and three digits, then an optional dotted extension) is looked up in
     suMEDS's versioned ICD-9-CM data. A code it finds gets its official title as `description`, and the
     code and its ancestors as `ICD9CM//…` parents, named in `parent_names`. On the full release every
-    ICD-9-CM diagnosis code but fewer than 20, of 3,448, gets a title.
+    ICD-9-CM diagnosis code but fewer than 20, of 3,449, gets a title.
 - **Same-dataset parents** (`mover-diagnosis-parents-in-dataset`): a diagnosis code also gets the nearest
     ICD-9-CM ancestor that is itself a diagnosis code of the build, for example `DIAGNOSIS//ICD//9CM//428`
     for `DIAGNOSIS//ICD//9CM//428.0`.
@@ -329,33 +337,49 @@ appended after them. For MOVER it adds:
     which names them in `parent_names`.
 
 Medications (EPIC medication ids), procedures and events (names) have no vocabulary code in MOVER and are
-not enriched. On the full release, the enrichment raised the codes with a description from 72,106 to 75,553
-and those with parent codes from 27,620 to 31,067, of 75,554 (`sumeds_enrichment.coverage` in
+not enriched. On the full release, the enrichment raised the codes with a description from 88,498 to 91,946
+and those with parent codes from 35,480 to 38,928, of 91,947 (`sumeds_enrichment.coverage` in
 `metadata/dataset.json`). The same rules work with `suMEDS … --rules MOVER` to build a privacy-masked code
 catalog of the output.
 
 ## Modelling choices and caveats
 
 - **Subjects are the patients of `patient_information`**, the table with one row per surgery that defines
-    the cohort: 39,685 subjects on the full release, the EPIC patient count of the dataset paper. Every
-    subject has events, a sex and a birth, and is in one of the splits, which MEDS-Extract draws at random
-    (31,748 train, 3,968 tuning, 3,969 held-out subjects). The seven tables name 44,158 distinct patients;
-    the rows of the 4,473 who are not in `patient_information` have no demographics and no hospital stay,
-    and are left out: 9,776 rows of 23 patients in `patient_labs`, 6,809 rows of 24 patients in
-    `patient_medications`, fewer than 20 rows (of fewer than 20 patients) in `patient_lda`, 44 rows (of
-    fewer than 20 patients) in `patient_post_op_complications`, none in `patient_procedure events`, and
-    15,862 rows of 4,461 patients in `patient_visit`. The pre-stage logs these counts on every run.
+    the cohort: 39,683 subjects on the full release. The table writes 39,685 distinct `MRN`s, the EPIC
+    patient count of the dataset paper, but 2 patients under two spellings each, one of them in scientific
+    notation (see [Data notes](#data-notes)). Every subject has events, a sex and a birth, and is in one of
+    the splits, which MEDS-Extract draws at random (31,746 train, 3,968 tuning, 3,969 held-out subjects). The
+    seven tables name 44,121 distinct patients (with the ids in scientific notation repaired); the rows of the
+    4,438 who are not in `patient_information` have no demographics and no hospital stay, and are left out:
+    15,787 rows of `patient_visit`, and none of the other tables. The pre-stage logs these counts on every
+    run.
 - **Hospital stays.** MOVER has no stay identifier; a stay is a patient and an admission time
-    (`HOSP_ADMSN_TIME`): 52,389 stays on the full release. `patient_information` repeats the stay on every
+    (`HOSP_ADMSN_TIME`): 52,388 stays on the full release. `patient_information` repeats the stay on every
     surgery row. Fewer than 20 stays have rows that disagree on the discharge (time, disposition or length
     of stay), none ends before it starts and none overlaps an earlier stay of its patient. A stay whose rows
     disagree gets one discharge event per version; a stay without a discharge time gets no stay events (a
-    stay needs both ends, so that it is never left open). The build has 52,387 `HOSPITAL_ADMISSION` and
-    52,389 `HOSPITAL_DISCHARGE//…` events.
-- **Surgeries.** A surgery is a `LOG_ID` of a patient: 64,358 surgeries in the 65,728 rows of
+    stay needs both ends, so that it is never left open). The build has 52,386 `HOSPITAL_ADMISSION` and
+    52,388 `HOSPITAL_DISCHARGE//…` events.
+- **Surgeries.** A surgery is a `LOG_ID` of a patient: 64,357 surgeries in the 65,728 rows of
     `patient_information` (a surgery can have several rows). They carry 64,354 distinct `LOG_ID`s, the dataset
     paper's surgery count: fewer than 20 `LOG_ID`s appear with more than one patient, and each of those rows
     gives its own events. No surgery names more than one stay.
+- **Surgeries without an operating-room time.** The events of a surgery itself (`PRIMARY_PROCEDURE//…`,
+    `PATIENT_CLASS//…`, `ASA//…`, `HEIGHT`, `WEIGHT`) sit at its entry to the operating room, `IN_OR_DTTM`.
+    6,558 rows of `patient_information`, 6,402 surgeries (about a tenth), have none. Most of them look like
+    real procedures outside the main operating-room log rather than cancellations: about 95 % have medication
+    records. Their events sit at the start of anesthesia, `AN_START_DATETIME`, where the row has
+    one (1,228 surgeries), else at 23:59:59 of `SURGERY_DATE` (5,174 surgeries), a date that every row
+    has (always at 00:00) and that falls on the day of `IN_OR_DTTM` in 99.7 % of the rows that have both;
+    the end of the day, so that nothing is placed before it could be known. The `text_value` of these events
+    says which: `ANESTHESIA_START` or `SURGERY_DATE_END_OF_DAY`. Of the latter, 1,910 surgeries' patients
+    were discharged earlier that same day (same-day outpatient surgeries), so their events sit after the
+    discharge, a median of 7 hours. `OR_IN` and `OR_OUT` mark only the operating-room times the release has,
+    and `ANESTHESIA_TYPE//…` stays at the start of anesthesia.
+- **Patient class.** `PATIENT_CLASS//…` is `PATIENT_CLASS_NM`, recorded per surgery and never missing:
+    `Inpatient Admission` (27,841 rows), `Hospital Outpatient Surgery` (23,844) and `Hospital Inpatient Surgery`
+    (14,043). It sits at the surgery's time, as it can change during a stay: 1,599 of the 52,388 stays have
+    rows with more than one.
 - **Births are derived from ages.** MOVER has no birth date: `BIRTH_DATE` holds the patient's age in whole
     years, capped at 90 by the dataset's authors. `MEDS_BIRTH` is the patient's first admission with an age,
     minus (that age + half a year), in 365.25-day years, the middle of the year of age, as eICU-MEDS and
@@ -377,17 +401,17 @@ catalog of the output.
     stand for, so that nothing is placed before something it may have followed (OMOP-MEDS's rule for an
     event without a datetime). `ORDERING_DATE`, `START_DATE` and `END_DATE` of `patient_medications` are
     dates: every value is at 00:00:00. A line, drain or airway placed or removed at exactly 00:00 is taken
-    to be a date too, and its event carries the `text_value` `MOVED_TO_END_OF_DAY`: 25,174 of 228,670
-    placements and 7,423 of 220,142 removals on the full release. A placement of that kind sits at the
+    to be a date too, and its event carries the `text_value` `MOVED_TO_END_OF_DAY`: 25,174 of 228,680
+    placements and 7,423 of 220,151 removals on the full release. A placement of that kind sits at the
     removal instead, when the removal has a time later that day. A true 00:00 is moved as well; it cannot be
     told apart. On the full release no code family of 1,000 events or more has more than 5 % of its events
     at 00:00:00 (`MEDICATION_ADMINISTRATION` has the largest share, 0.93 %).
 - **Records without a time are placed at the discharge of their stay**: the visit diagnoses, the
     postoperative complication records and the ICU flag describe a whole stay or surgery. They are known at
     the stay's end, not at the surgery. Rows whose surgery finds no stay with a discharge time are dropped:
-    6,383 of 203,395 `patient_visit` rows and 18,664 of 203,901 complication rows (after the rows of
+    6,207 of 203,470 `patient_visit` rows and 18,558 of 203,945 complication rows (after the rows of
     patients outside the cohort). The ICU flag is recorded per surgery; on the full release the surgeries of
-    a stay agree on it (52,387 `ICU_ADMISSION_FLAG//…` events, one per stay with an admission).
+    a stay agree on it (52,386 `ICU_ADMISSION_FLAG//…` events, one per stay with an admission).
 - **Labs are timed at the specimen collection** (`Collection Datetime`): MOVER gives no result time, so a
     result appears before it was known.
 - **Categorical values are stripped.** A value that becomes part of a code loses the blanks around it, and
@@ -411,12 +435,11 @@ catalog of the output.
     airways and a few planned ends of medication orders (see [Data notes](#data-notes)).
 - **Not extracted.** `patient_history` (`mrn`, `diagnosis_code`, `dx_name`: all diagnoses in the patient's
     record, with no time and no surgery) and `patient_coding` (billing codes, with no time and no surgery).
-    In the tables that are read: the patient class (`PATIENT_CLASS_GROUP`, `PATIENT_CLASS_NM`; it can change
-    during a stay: 1,599 of the 52,389 stays have rows with more than one `PATIENT_CLASS_NM`),
-    `SURGERY_DATE` (a surgery is timed by `IN_OR_DTTM`), `DISCH_DISP_C` and `ASA_RATING` (the numeric class
-    of `DISCH_DISP` and the name of `ASA_RATING_C`, both of which are read); the encounter types
-    (`ENC_TYPE_C`, `ENC_TYPE_NM`); `ORDER_CLASS_NM`, `DISPLAY_NAME`, `ORDER_STATUS_NM`, `RECORD_TYPE`
-    and `MED_ROUTE_NM` of the medications; `Reference Range` and `Abnormal Flag` of the labs; the free-text
+    In the tables that are read: `PATIENT_CLASS_GROUP` (a coarser grouping of `PATIENT_CLASS_NM`, which is
+    read), `DISCH_DISP_C` and `ASA_RATING` (the numeric class of `DISCH_DISP` and the name of
+    `ASA_RATING_C`, both of which are read); the encounter types (`ENC_TYPE_C`, `ENC_TYPE_NM`);
+    `ORDER_CLASS_NM`, `DISPLAY_NAME`, `ORDER_STATUS_NM` and `RECORD_TYPE` of the medications;
+    `Reference Range` and `Abnormal Flag` of the labs; the free-text
     columns of `patient_lda` (`description`, `properties_display`, `site`); `NOTE_TEXT` of the procedure
     events (free text, filled in 210 of 640,223 rows); and `Element_Name` and `CONTEXT_NAME` of the
     complications.
@@ -425,14 +448,33 @@ catalog of the output.
 
 Properties of the release, measured on the full archive (MD5 above) and its build:
 
+- **Ids in scientific notation.** Every `MRN` and `LOG_ID` is a 16-character lowercase hex string. Some
+    look like numbers, all digits or digits, `e`, digits, and a spreadsheet rewrote those in scientific
+    notation in some tables: `d.ddE+dd` or `d.dddddE+dd` (3 or 6 significant digits, sometimes without a
+    trailing zero), both forms across the tables and within one. `patient_labs` and `patient_medications`
+    write every id intact, `patient_visit` its patient ids. The seven tables the ETL reads hold 37 `MRN` and
+    69 `LOG_ID` spellings in scientific notation. Each is the spreadsheet's spelling, `f"{float(v):.{k}E}"`,
+    of an intact id `v` found elsewhere in the release. The pre-stage repairs a spelling to the intact id of
+    the same kind that it matches, or, where several match, to the one the row's other id is linked to on an
+    intact row: all 37 `MRN`s and 68 of the `LOG_ID`s, on 76 rows of `patient_information`, 498 of
+    `patient_lda`, 619 of `patient_procedure events`, 53 of `patient_visit` and 249 of
+    `patient_post_op_complications`. One `LOG_ID` spelling stands for the surgeries of two patients and is
+    repaired per patient, as a surgery is found through its `LOG_ID` and its patient; one matches no intact
+    id and stays as written. Every repaired (`LOG_ID`, `MRN`) pair occurs intact elsewhere in the release.
+    Without the
+    repair, 2 patients were split into 2 subjects each, 16,714 rows of 24 patients of the cohort were left
+    out as rows of patients outside it (9,776 of `patient_labs`, 6,809 of `patient_medications`, 75 of
+    `patient_visit`, 44 of `patient_post_op_complications`, fewer than 20 of `patient_lda`), 286 visit and
+    complication rows found no stay, and 332 events had an `operation_id` in scientific notation. MOVER's
+    crosswalk `EPIC_MRN_PAT_ID.csv` is damaged the same way, does not repair them and is not read.
 - **Length of stay.** `LOS`, the `numeric_value` of `HOSPITAL_DISCHARGE//…`, is a whole number of days and
     lies within one day of the time from `HOSP_ADMSN_TIME` to `HOSP_DISCH_TIME` (both for 100.00 % of the
     discharge events, rounded): it equals the whole days elapsed for 84.52 % of them and the days rounded up
-    for 15.54 % (a stay of an exact number of days counts in both).
+    for 15.53 % (a stay of an exact number of days counts in both).
 - **Height and weight.** `HEIGHT` is written in feet and inches (`5' 7`, `5' 7.5`) and `WEIGHT` in ounces,
     EPIC's unit (MOVER's documentation: "grams (for SIS dataset) or ounces (for EPIC dataset)"). A height in
     another form, such as the placeholder `9' .999`, gives no value. After conversion, 100.00 % (rounded) of
-    the 56,045 weights lie between 20 and 300 kg and 99.98 % of the 45,996 heights between 120 and 230 cm.
+    the 61,994 weights lie between 20 and 300 kg and 99.98 % of the 51,504 heights between 120 and 230 cm.
 - **Removal times in 2057 and 2058 are a placeholder.** 3,839 values of `patient_lda.removal_instant` (2,211
     lines, drains and airways of 1,213 patients) have the two-digit year 57 or 58: they fall between November
     2057 and November 2058, while nearly all other times of the release lie in 2017 to 2023. They are no removal
@@ -461,13 +503,17 @@ Properties of the release, measured on the full archive (MD5 above) and its buil
 The release cannot be used in CI, so [`tests/conftest.py`](tests/conftest.py) writes a tiny, fully synthetic
 input with the release's file names, headers and quirks (two-digit years, a surgery's rows repeated, a
 `LOG_ID` on two patients, dates without a time of day, heights in feet and inches, weights in ounces, padded
-values, a patient missing from `patient_information`):
+values, a patient missing from `patient_information`; `tests/test_ids.py` adds ids in scientific notation):
 
 - [`tests/e2e_synthetic_test.py`](tests/e2e_synthetic_test.py) runs `meds-extract-run spec=MOVER` over it,
     pre-stage included, without the enrichment stage, and checks the events, times, values, identifiers and
     code metadata;
 - [`tests/test_pre_MEDS.py`](tests/test_pre_MEDS.py) runs the pre-stage's doctests and checks its side
     tables and each check that stops a run;
+- [`tests/test_ids.py`](tests/test_ids.py) checks the repair of ids in scientific notation (both forms, ids of
+    all digits and of digits, `e`, digits, ambiguous spellings, a spelling that would stand for two
+    patients), and runs the ETL over the synthetic input with a made-up patient whose ids are rewritten that
+    way;
 - [`tests/test_config.py`](tests/test_config.py) checks that the spec loads, that the pre-stage and its side
     tables are wired, that every event describes its codes, that no event time is a bare date column and that
     every time column is missing after the release date, the columns being those the pre-stage counts;
@@ -484,7 +530,7 @@ values, a patient missing from `patient_information`):
 
 The [Synthetic ETL workflow](.github/workflows/synthetic-etl.yaml) also generates raw files from the spec
 with [MESSY-synth](https://pypi.org/project/MESSY-synth/) and runs the ETL over them. MESSY-synth writes the
-three side tables itself, so the workflow skips the pre-stage (`skip_stages=[mover_side_tables]`), as
+four side tables itself, so the workflow skips the pre-stage (`skip_stages=[mover_side_tables]`), as
 eICU-MEDS skips its own on generator data. All of these check the spec's mechanics, not its agreement with
 the real release; never commit raw data or MEDS output derived from it.
 
@@ -548,8 +594,20 @@ This repository was generated from the
 Each release that changes the output (codes, columns, values) gets an entry here, newest first: what changed,
 from which version, and how to migrate (an old → new code mapping or regex).
 
-None yet: this package has not been released. Its first release will be the version `pyproject.toml`
-holds, 0.4.0.
+No release yet: the first will be the version `pyproject.toml` holds. Builds of the repository before that
+release changed as follows:
+
+- **Medication administration codes name the route.** `MEDICATION_ADMINISTRATION//{MEDICATION_ID}//{MAR_ACTION_NM}//{DOSE_UNIT_NM}`
+    is now `MEDICATION_ADMINISTRATION//{MEDICATION_ID}//{MAR_ACTION_NM}//{MED_ROUTE_NM}//{DOSE_UNIT_NM}`
+    (`UNK` where the route is missing: 9,286 events on the full release, of 122 routes). The distinct
+    administration codes grow from 26,138 to 34,637, as 1,099 of the 3,960 medications are given by more than
+    one route. To map a new code to the old one, drop its fourth `//`-separated
+    part (the parts are counted from `MEDICATION_ADMINISTRATION`); several new codes can map to one old code.
+- **Surgeries without an operating-room time** now have their `PRIMARY_PROCEDURE//…`, `ASA//…`, `HEIGHT`
+    and `WEIGHT` events, at the start of anesthesia or the end of `SURGERY_DATE`, with a `text_value` that
+    says so. `PATIENT_CLASS//…` is a new code family, at the same time.
+- **Ids a spreadsheet rewrote in scientific notation are repaired** (see [Data notes](#data-notes)): 2
+    fewer subjects, rows recovered, and `subject_id`s, and with them the splits, renumbered.
 
 ## Citation
 
