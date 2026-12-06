@@ -862,10 +862,8 @@ code-metadata coverage, the splits and the schema. The tool names no code and re
 20 subjects and no minimum or maximum. Committed next to the ETL, its diff shows what an ETL change did to
 the output.
 
-**No baseline is committed yet.** A fingerprint of the full MOVER release still holds values from 1 to 19,
-for example the lower quantiles of the number of patients per code (most codes are rare), and whether it
-may be published under the MOVER data use agreement has not been decided. Until then the baseline stays
-with the data. Make one, or check a build against it, where the data lives:
+The committed baseline is the fingerprint of the default spec's (`MOVER`) build of the full release.
+Regenerate it, or check a build against it, where the data lives:
 
 ```bash
 # Build the release with this checkout, then summarize it
