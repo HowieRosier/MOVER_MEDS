@@ -209,7 +209,8 @@ the stage also checks four facts the spec relies on, and stops the run if one do
 scientific notation stands for one patient; the rows of a hospital stay agree on its discharge, no stay ends
 before it starts and a patient's stays do not overlap (at most 0.1 % of the stays may break one of these);
 every surgery names one stay; and the two columns the spec compares with fixed texts, `DISCH_DISP` and
-`Element_abbr`, have no blanks around their values. Its log lines count the ids in scientific notation and
+`Element_abbr`, and the patient and surgery ids the spec joins on in the EMR tables have no blanks around
+their values. Its log lines count the ids in scientific notation and
 how they were repaired, the stays, the surgeries, per table the rows kept by repairing their patient id and
 the rows of patients outside the cohort, and per time column the values after the release date, which the
 spec treats as missing (see [Modelling choices and caveats](#modelling-choices-and-caveats)).
