@@ -282,7 +282,9 @@ events of the EMR tables, which `MOVER_EMR_only` builds alone. The largest EMR f
     as each table writes it, to `subject_id` is the pre-stage's `subjects` table (with the repaired `MRN` in
     `repaired_MRN`), which a successful run deletes (see [Usage](#usage)).
 - **`operation_id`** is the surgery, MOVER's `LOG_ID`, as text, repaired where a spreadsheet rewrote it in
-    scientific notation. It is on the events of the surgery itself (`OR_IN`, `OR_OUT`, `PRIMARY_PROCEDURE`,
+    scientific notation; the one spelling that matches no intact id stays as written (fewer than 20 events,
+    see [Data notes](#data-notes)). It is on the events of the surgery itself (`OR_IN`, `OR_OUT`,
+    `PRIMARY_PROCEDURE`,
     `PATIENT_CLASS`, `ASA`, `ANESTHESIA_TYPE`, `ANESTHESIA//START`, `ANESTHESIA//END`, `HEIGHT`, `WEIGHT`) and
     on its complication records: 667,505 events on the full release. It links an event back to the raw tables. The
     release repeats the rows of labs, medications, lines, drains and airways, and procedure events under the
@@ -299,8 +301,8 @@ events of the EMR tables, which `MOVER_EMR_only` builds alone. The largest EMR f
 
 ## Code metadata
 
-`metadata/codes.parquet` describes every code. On the full release it has 91,947 codes, 61,279 of which occur
-in the data.
+`metadata/codes.parquet` describes every code. On the full release it has 93,742 codes, 62,955 of which occur
+in the data (`MOVER_EMR_only`: 91,948 and 61,280).
 
 - **`description`**: every event block but the ICD-9-CM diagnoses has a `_self` template that restates the
     code in words and names the MOVER columns it comes from, for example
@@ -385,9 +387,10 @@ appended after them. For MOVER it adds:
     which names them in `parent_names`.
 
 Medications (EPIC medication ids), procedures and events (names) have no vocabulary code in MOVER and are
-not enriched. On the full release, the enrichment raised the codes with a description from 88,498 to 91,946
-and those with parent codes from 35,480 to 38,928, of 91,947 (`sumeds_enrichment.coverage` in
-`metadata/dataset.json`). The same rules work with `suMEDS … --rules MOVER` to build a privacy-masked code
+not enriched. On the full release, the enrichment raised the codes with a description from 90,293 to 93,741
+and those with parent codes from 35,599 to 39,047, of 93,742 (`MOVER_EMR_only`: from 88,499 to 91,947 and
+from 35,480 to 38,928, of 91,948; `sumeds_enrichment.coverage` in `metadata/dataset.json`). The same rules
+work with `suMEDS … --rules MOVER` to build a privacy-masked code
 catalog of the output.
 
 ## Billing codes and diagnosis history (opt-in)
@@ -596,8 +599,9 @@ of memory in any one process; the output's `data/` takes about 770 MB.
 
 - **Subjects are the patients of `patient_information`**, the table with one row per surgery that defines
     the cohort: 39,683 subjects on the full release. The table writes 39,685 distinct `MRN`s, the EPIC
-    patient count of the dataset paper, but 2 patients under two spellings each, one of them in scientific
-    notation (see [Data notes](#data-notes)). Every subject has events, a sex and a birth, and is in one of
+    patient count of the dataset paper, but 2 patients under two spellings each, both in scientific notation
+    (their intact `MRN` occurs in other tables only; see [Data notes](#data-notes)). Every subject has events,
+    a sex and a birth, and is in one of
     the splits, which MEDS-Extract draws at random (31,746 train, 3,968 tuning, 3,969 held-out subjects). The
     seven tables name 44,121 distinct patients (with the ids in scientific notation repaired); the rows of the
     4,438 who are not in `patient_information` have no demographics and no hospital stay, and are left out:
