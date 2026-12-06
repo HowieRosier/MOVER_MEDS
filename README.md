@@ -667,8 +667,13 @@ of memory in any one process; the output's `data/` takes about 770 MB.
     postoperative complication records and the ICU flag describe a whole stay or surgery. They are known at
     the stay's end, not at the surgery. Rows whose surgery finds no stay with a discharge time are dropped:
     6,207 of 203,470 `patient_visit` rows and 18,558 of 203,945 complication rows (after the rows of
-    patients outside the cohort). The ICU flag is recorded per surgery; on the full release the surgeries of
-    a stay agree on it (52,386 `ICU_ADMISSION_FLAG//…` events, one per stay with an admission).
+    patients outside the cohort). Nearly all of them belong to surgeries that are in no row of
+    `patient_information`: 5,891 of the visit rows to 1,989 surgeries (a `LOG_ID` of a patient) that occur in
+    none of the tables with a time either, and 18,471 of the complication rows, nearly all of them to the
+    surgeries described in [Data notes](#data-notes). The others, 316 visit rows and 87
+    complication rows, belong to fewer than 20 stays with an admission but no discharge time. The ICU flag
+    is recorded per surgery; on the full release the surgeries of a stay agree on it (52,386
+    `ICU_ADMISSION_FLAG//…` events, one per stay with an admission).
 - **Labs are timed at the specimen collection** (`Collection Datetime`): MOVER gives no result time, so a
     result appears before it was known.
 - **Categorical values are stripped.** A value that becomes part of a code loses the blanks around it, and
@@ -726,6 +731,20 @@ Properties of the release, measured on the full archive (MD5 above) and its buil
     `patient_visit`, 44 of `patient_post_op_complications`, fewer than 20 of `patient_lda`), 286 visit and
     complication rows found no stay, and 332 events had an `operation_id` in scientific notation. MOVER's
     crosswalk `EPIC_MRN_PAT_ID.csv` is damaged the same way, does not repair them and is not read.
+- **Surgeries that `patient_information` does not have.** 3,419 `LOG_ID`s of 1,972 patients of the cohort
+    occur in `patient_labs`, `patient_medications`, `patient_lda` or `patient_procedure events` (with the
+    ids in scientific notation repaired) but in no row of `patient_information`. Their rows are 7.8 % of the
+    lab rows, 9.1 % of the medication rows, 9.3 % of the line, drain and airway rows and 6.9 % of the
+    procedure-event rows, and they are converted like the other rows of their patients. By its first
+    record, such a surgery lies within a stay of the same patient in 554 cases, within a day of one in 595,
+    and more than a day from every stay in 2,270; of the surgeries in `patient_information` that have rows
+    in these tables, 98 % lie within a stay or within a day of one. Grouped per patient, the rows outside
+    every stay form 2,393 episodes of 1,779 patients (rows more than two days apart start a new episode),
+    1,743 of them with events of an anesthesia record, nearly all starting in 2018 or 2019 (in shifted
+    dates). The release gives no admission, discharge or disposition for these episodes, so the build has
+    no `HOSPITAL_ADMISSION`, `HOSPITAL_DISCHARGE//…` or `MEDS_DEATH` event for them and no events of the
+    surgeries themselves (`PRIMARY_PROCEDURE//…`, `ASA//…` and the other surgery events), and their
+    complication records are dropped (see [Modelling choices and caveats](#modelling-choices-and-caveats)).
 - **Length of stay.** `LOS`, the `numeric_value` of `HOSPITAL_DISCHARGE//…`, is a whole number of days and
     lies within one day of the time from `HOSP_ADMSN_TIME` to `HOSP_DISCH_TIME` (both for 100.00 % of the
     discharge events, rounded): it equals the whole days elapsed for 84.52 % of them and the days rounded up
