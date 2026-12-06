@@ -157,6 +157,25 @@ def test_blanks_around_a_value_the_spec_compares_as_recorded_stop_the_run(
     assert not (tmp_path / "stage").exists()
 
 
+@pytest.mark.parametrize(
+    ("table", "column", "where", "value"),
+    [
+        ("patient_information", "MRN", pl.col("MRN") == P[8], f" {P[8]}"),
+        ("patient_labs", "MRN", pl.col("MRN") == P[7], f"{P[7]} "),
+        ("patient_visit", "LOG_ID", pl.col("LOG_ID") == "L10", " L10"),
+    ],
+)
+def test_blanks_around_an_id_the_spec_joins_as_recorded_stop_the_run(
+    raw_dir: Path, tmp_path: Path, table: str, column: str, where: pl.Expr, value: str
+):
+    # The side tables hold the ids stripped and the spec joins them as recorded: without the check, the
+    # rows of a padded id would find no subject or no stay and be left out without a log line.
+    release = _release_with(raw_dir, tmp_path, table, column, where, value)
+    with pytest.raises(ValueError, match=rf"values of {table}\.{column} have blanks around them"):
+        write_side_tables(release, tmp_path / "stage")
+    assert not (tmp_path / "stage").exists()
+
+
 def test_the_rows_of_patients_outside_the_cohort_are_counted(raw_dir: Path, tmp_path: Path, caplog):
     with caplog.at_level("INFO", logger="MOVER_MEDS.pre_MEDS"):
         write_side_tables(raw_dir, tmp_path / "stage")

@@ -53,6 +53,8 @@ not hold:
 - A patient id in scientific notation stands for one patient (`MOVER_MEDS.ids.resolve_ids`).
 - The config compares two columns with fixed values as they are recorded (`COMPARED_AS_RECORDED`), so
   their values must not carry blanks around them (`count_padded_values`).
+- The config joins the patient and surgery ids as they are recorded to side tables that hold them
+  stripped (`JOINED_AS_RECORDED`), so these must not carry blanks around them either.
 
 And it logs, per time column the config reads (`TIME_COLUMNS`), how many values lie after the release date
 (`RELEASE_END`): the config treats such a time as missing, so the event it would time is not emitted
@@ -171,6 +173,21 @@ MAX_INCONSISTENT_STAYS = 0.001
 COMPARED_AS_RECORDED = {
     "patient_information": "DISCH_DISP",
     "patient_post_op_complications": "Element_abbr",
+}
+
+#: Raw table -> the id columns the config joins as recorded: the patient id to `subjects`, and `LOG_ID`
+#: with the patient id to `surgeries`. Those side tables hold the ids stripped (`_text`), so a padded id
+#: would find no row there and its rows would be left out without a log line. Not checked: the tables of
+#: `BILLING_TABLES`, and the `flowsheets` table, which the `mover_flowsheets` pre-stage
+#: (`MOVER_MEDS.flowsheets`) writes with the MRN already stripped.
+JOINED_AS_RECORDED = {
+    STAY_TABLE: ("MRN", "LOG_ID"),
+    "patient_labs": ("MRN",),
+    "patient_medications": ("MRN",),
+    "patient_lda": ("MRN",),
+    "patient_procedure events": ("MRN",),
+    "patient_visit": ("mrn", "LOG_ID"),
+    "patient_post_op_complications": ("MRN", "LOG_ID"),
 }
 
 
@@ -701,8 +718,8 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path, with_billing: bool 
         ValueError: If the release breaks a fact the config relies on: a patient id in scientific notation
             stands for more than one patient (`MOVER_MEDS.ids.resolve_ids`), more than
             `MAX_INCONSISTENT_STAYS` of the hospital stays are inconsistent (`check_stays`), a surgery names
-            more than one stay (`check_surgeries`), or a column the config compares as recorded has blanks
-            around its values (`count_padded_values`).
+            more than one stay (`check_surgeries`), or a column the config compares or joins as recorded has
+            blanks around its values (`count_padded_values`).
     """
     raw_input_dir, output_dir = Path(raw_input_dir), Path(output_dir)
     stays = _scan(raw_input_dir, STAY_TABLE)
@@ -774,6 +791,15 @@ def write_side_tables(raw_input_dir: Path, output_dir: Path, with_billing: bool 
                 "this column with fixed values as recorded and would miss them; this is not the release "
                 "this ETL was written for."
             )
+    for table, columns in JOINED_AS_RECORDED.items():
+        for column in columns:
+            padded = count_padded_values(stays if table == STAY_TABLE else others[table], column)
+            if padded:
+                raise ValueError(
+                    f"{padded} values of {table}.{column} have blanks around them. The MOVER config joins "
+                    "this id as recorded to side tables that hold the ids stripped, and would leave these "
+                    "rows out without a log line; this is not the release this ETL was written for."
+                )
 
     output_dir.mkdir(parents=True, exist_ok=True)
     # Sorted, so that a rerun writes the same file (a join does not keep the order of its left side).

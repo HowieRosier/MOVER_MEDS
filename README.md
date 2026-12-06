@@ -54,7 +54,8 @@ meds-extract-run spec=MOVER do_download=false input_dir=/path/to/mover/EPIC_EMR/
 ```
 
 Without the flowsheet archive, the run stops with an error that names where it looked. To convert the EMR
-tables alone (what version 0.4 converted; minutes instead of about half an hour, no 10.7 GB archive), run
+tables alone (what the development state 0.4 converted; minutes instead of about half an hour, no 10.7 GB
+archive), run
 `spec=MOVER_EMR_only` with the same options.
 
 When you run this, the program will:
@@ -209,7 +210,8 @@ the stage also checks four facts the spec relies on, and stops the run if one do
 scientific notation stands for one patient; the rows of a hospital stay agree on its discharge, no stay ends
 before it starts and a patient's stays do not overlap (at most 0.1 % of the stays may break one of these);
 every surgery names one stay; and the two columns the spec compares with fixed texts, `DISCH_DISP` and
-`Element_abbr`, have no blanks around their values. Its log lines count the ids in scientific notation and
+`Element_abbr`, and the patient and surgery ids the spec joins on in the EMR tables have no blanks around
+their values. Its log lines count the ids in scientific notation and
 how they were repaired, the stays, the surgeries, per table the rows kept by repairing their patient id and
 the rows of patients outside the cohort, and per time column the values after the release date, which the
 spec treats as missing (see [Modelling choices and caveats](#modelling-choices-and-caveats)).
@@ -281,7 +283,9 @@ events of the EMR tables, which `MOVER_EMR_only` builds alone. The largest EMR f
     as each table writes it, to `subject_id` is the pre-stage's `subjects` table (with the repaired `MRN` in
     `repaired_MRN`), which a successful run deletes (see [Usage](#usage)).
 - **`operation_id`** is the surgery, MOVER's `LOG_ID`, as text, repaired where a spreadsheet rewrote it in
-    scientific notation. It is on the events of the surgery itself (`OR_IN`, `OR_OUT`, `PRIMARY_PROCEDURE`,
+    scientific notation; the one spelling that matches no intact id stays as written (fewer than 20 events,
+    see [Data notes](#data-notes)). It is on the events of the surgery itself (`OR_IN`, `OR_OUT`,
+    `PRIMARY_PROCEDURE`,
     `PATIENT_CLASS`, `ASA`, `ANESTHESIA_TYPE`, `ANESTHESIA//START`, `ANESTHESIA//END`, `HEIGHT`, `WEIGHT`) and
     on its complication records: 667,505 events on the full release. It links an event back to the raw tables. The
     release repeats the rows of labs, medications, lines, drains and airways, and procedure events under the
@@ -298,8 +302,8 @@ events of the EMR tables, which `MOVER_EMR_only` builds alone. The largest EMR f
 
 ## Code metadata
 
-`metadata/codes.parquet` describes every code. On the full release it has 91,947 codes, 61,279 of which occur
-in the data.
+`metadata/codes.parquet` describes every code. On the full release it has 93,742 codes, 62,955 of which occur
+in the data (`MOVER_EMR_only`: 91,948 and 61,280).
 
 - **`description`**: every event block but the ICD-9-CM diagnoses has a `_self` template that restates the
     code in words and names the MOVER columns it comes from, for example
@@ -384,9 +388,10 @@ appended after them. For MOVER it adds:
     which names them in `parent_names`.
 
 Medications (EPIC medication ids), procedures and events (names) have no vocabulary code in MOVER and are
-not enriched. On the full release, the enrichment raised the codes with a description from 88,498 to 91,946
-and those with parent codes from 35,480 to 38,928, of 91,947 (`sumeds_enrichment.coverage` in
-`metadata/dataset.json`). The same rules work with `suMEDS … --rules MOVER` to build a privacy-masked code
+not enriched. On the full release, the enrichment raised the codes with a description from 90,293 to 93,741
+and those with parent codes from 35,599 to 39,047, of 93,742 (`MOVER_EMR_only`: from 88,499 to 91,947 and
+from 35,480 to 38,928, of 91,948; `sumeds_enrichment.coverage` in `metadata/dataset.json`). The same rules
+work with `suMEDS … --rules MOVER` to build a privacy-masked code
 catalog of the output.
 
 ## Billing codes and diagnosis history (opt-in)
@@ -479,7 +484,7 @@ MOVER's flowsheets hold what the EMR tables lack: ward vital signs (SpO2, pulse,
 pressure, temperature, pain), the minute-by-minute anaesthesia-machine data (ETCO2, FiO2, PEEP, airway
 pressures, tidal and minute volume, volatile agents, gas flows), arterial-line pressures, intake and output
 and more. They come in their own archive, `Epic_flowsheets_cleaned.tar.gz` (10.7 GB; 152 GB unpacked), not
-in `EPIC_EMR.tar.gz`. Since version 0.5 the default spec, `MOVER`, converts them: they make up about nine
+in `EPIC_EMR.tar.gz`. The default spec, `MOVER`, converts them: they make up about nine
 tenths of its events. `MOVER_EMR_only` leaves them out (see [Usage](#usage)).
 
 The spec's second pre-stage, `mover_flowsheets` ([`src/MOVER_MEDS/flowsheets.py`](src/MOVER_MEDS/flowsheets.py)),
@@ -595,8 +600,9 @@ of memory in any one process; the output's `data/` takes about 770 MB.
 
 - **Subjects are the patients of `patient_information`**, the table with one row per surgery that defines
     the cohort: 39,683 subjects on the full release. The table writes 39,685 distinct `MRN`s, the EPIC
-    patient count of the dataset paper, but 2 patients under two spellings each, one of them in scientific
-    notation (see [Data notes](#data-notes)). Every subject has events, a sex and a birth, and is in one of
+    patient count of the dataset paper, but 2 patients under two spellings each, both in scientific notation
+    (their intact `MRN` occurs in other tables only; see [Data notes](#data-notes)). Every subject has events,
+    a sex and a birth, and is in one of
     the splits, which MEDS-Extract draws at random (31,746 train, 3,968 tuning, 3,969 held-out subjects). The
     seven tables name 44,121 distinct patients (with the ids in scientific notation repaired); the rows of the
     4,438 who are not in `patient_information` have no demographics and no hospital stay, and are left out:
@@ -666,8 +672,13 @@ of memory in any one process; the output's `data/` takes about 770 MB.
     postoperative complication records and the ICU flag describe a whole stay or surgery. They are known at
     the stay's end, not at the surgery. Rows whose surgery finds no stay with a discharge time are dropped:
     6,207 of 203,470 `patient_visit` rows and 18,558 of 203,945 complication rows (after the rows of
-    patients outside the cohort). The ICU flag is recorded per surgery; on the full release the surgeries of
-    a stay agree on it (52,386 `ICU_ADMISSION_FLAG//…` events, one per stay with an admission).
+    patients outside the cohort). Nearly all of them belong to surgeries that are in no row of
+    `patient_information`: 5,891 of the visit rows to 1,989 surgeries (a `LOG_ID` of a patient) that occur in
+    none of the tables with a time either, and 18,471 of the complication rows, nearly all of them to the
+    surgeries described in [Data notes](#data-notes). The others, 316 visit rows and 87
+    complication rows, belong to fewer than 20 stays with an admission but no discharge time. The ICU flag
+    is recorded per surgery; on the full release the surgeries of a stay agree on it (52,386
+    `ICU_ADMISSION_FLAG//…` events, one per stay with an admission).
 - **Labs are timed at the specimen collection** (`Collection Datetime`): MOVER gives no result time, so a
     result appears before it was known.
 - **Categorical values are stripped.** A value that becomes part of a code loses the blanks around it, and
@@ -725,6 +736,20 @@ Properties of the release, measured on the full archive (MD5 above) and its buil
     `patient_visit`, 44 of `patient_post_op_complications`, fewer than 20 of `patient_lda`), 286 visit and
     complication rows found no stay, and 332 events had an `operation_id` in scientific notation. MOVER's
     crosswalk `EPIC_MRN_PAT_ID.csv` is damaged the same way, does not repair them and is not read.
+- **Surgeries that `patient_information` does not have.** 3,419 `LOG_ID`s of 1,972 patients of the cohort
+    occur in `patient_labs`, `patient_medications`, `patient_lda` or `patient_procedure events` (with the
+    ids in scientific notation repaired) but in no row of `patient_information`. Their rows are 7.8 % of the
+    lab rows, 9.1 % of the medication rows, 9.3 % of the line, drain and airway rows and 6.9 % of the
+    procedure-event rows, and they are converted like the other rows of their patients. By its first
+    record, such a surgery lies within a stay of the same patient in 554 cases, within a day of one in 595,
+    and more than a day from every stay in 2,270; of the surgeries in `patient_information` that have rows
+    in these tables, 98 % lie within a stay or within a day of one. Grouped per patient, the rows outside
+    every stay form 2,393 episodes of 1,779 patients (rows more than two days apart start a new episode),
+    1,743 of them with events of an anesthesia record, nearly all starting in 2018 or 2019 (in shifted
+    dates). The release gives no admission, discharge or disposition for these episodes, so the build has
+    no `HOSPITAL_ADMISSION`, `HOSPITAL_DISCHARGE//…` or `MEDS_DEATH` event for them and no events of the
+    surgeries themselves (`PRIMARY_PROCEDURE//…`, `ASA//…` and the other surgery events), and their
+    complication records are dropped (see [Modelling choices and caveats](#modelling-choices-and-caveats)).
 - **Length of stay.** `LOS`, the `numeric_value` of `HOSPITAL_DISCHARGE//…`, is a whole number of days and
     lies within one day of the time from `HOSP_ADMSN_TIME` to `HOSP_DISCH_TIME` (both for 100.00 % of the
     discharge events, rounded): it equals the whole days elapsed for 84.52 % of them and the days rounded up
@@ -838,10 +863,8 @@ code-metadata coverage, the splits and the schema. The tool names no code and re
 20 subjects and no minimum or maximum. Committed next to the ETL, its diff shows what an ETL change did to
 the output.
 
-**No baseline is committed yet.** A fingerprint of the full MOVER release still holds values from 1 to 19,
-for example the lower quantiles of the number of patients per code (most codes are rare), and whether it
-may be published under the MOVER data use agreement has not been decided. Until then the baseline stays
-with the data. Make one, or check a build against it, where the data lives:
+The committed baseline is the fingerprint of the default spec's (`MOVER`) build of the full release.
+Regenerate it, or check a build against it, where the data lives:
 
 ```bash
 # Build the release with this checkout, then summarize it
@@ -881,9 +904,11 @@ This repository was generated from the
 Each release that changes the output (codes, columns, values) gets an entry here, newest first: what changed,
 from which version, and how to migrate (an old → new code mapping or regex).
 
-### 0.5.0
+### 0.1.0
 
-No release was published before 0.5.0, so this entry compares with builds of the repository at 0.4.0.
+0.1.0 is the first release. Before it, development builds of the repository stamped versions 0.1.0 to
+0.5.0 into `metadata/dataset.json`; this entry compares with the development state 0.4 (builds that
+stamped 0.4.0).
 
 - **The default spec converts the flowsheet measurements.** `spec=MOVER` now also reads
     `Epic_flowsheets_cleaned.tar.gz` and adds 256,975,376 `MEASUREMENT//…` events (see
@@ -907,7 +932,7 @@ No release was published before 0.5.0, so this entry compares with builds of the
     fewer subjects, rows recovered, and `subject_id`s, and with them the splits, renumbered.
 - **New specs; opt-in billing codes and diagnosis history.** `MOVER_with_billing` adds `BILLING//…` and
     `DIAGNOSIS_HISTORY//…` events at each subject's last event; `MOVER_EMR_only` leaves the measurements out.
-    `metadata/dataset.json` records the version as `EPIC_EMR-2024-01-20:0.5.0`.
+    `metadata/dataset.json` records the version as `EPIC_EMR-2024-01-20:0.1.0`.
 
 ## Citation
 
