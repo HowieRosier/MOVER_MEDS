@@ -8,7 +8,7 @@ name = "MOVER-MEDS"
 # version is stamped into every build's `dataset.json` ("<raw release>:<this version>"), also for a
 # build made from a copy of this folder that is no git checkout. A change in the output (new or
 # renamed codes, moved events, values parsed differently) is a minor bump.
-version = "0.5.0"
+version = "0.1.0"
 authors = [
   { name="Haoyu Gong", email="haoyu.gong@duke.edu" },
   { name="Robin P. van de Water", email="robin.vandewater@hpi.de" },

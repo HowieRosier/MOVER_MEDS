@@ -54,7 +54,8 @@ meds-extract-run spec=MOVER do_download=false input_dir=/path/to/mover/EPIC_EMR/
 ```
 
 Without the flowsheet archive, the run stops with an error that names where it looked. To convert the EMR
-tables alone (what version 0.4 converted; minutes instead of about half an hour, no 10.7 GB archive), run
+tables alone (what the development state 0.4 converted; minutes instead of about half an hour, no 10.7 GB
+archive), run
 `spec=MOVER_EMR_only` with the same options.
 
 When you run this, the program will:
@@ -483,7 +484,7 @@ MOVER's flowsheets hold what the EMR tables lack: ward vital signs (SpO2, pulse,
 pressure, temperature, pain), the minute-by-minute anaesthesia-machine data (ETCO2, FiO2, PEEP, airway
 pressures, tidal and minute volume, volatile agents, gas flows), arterial-line pressures, intake and output
 and more. They come in their own archive, `Epic_flowsheets_cleaned.tar.gz` (10.7 GB; 152 GB unpacked), not
-in `EPIC_EMR.tar.gz`. Since version 0.5 the default spec, `MOVER`, converts them: they make up about nine
+in `EPIC_EMR.tar.gz`. The default spec, `MOVER`, converts them: they make up about nine
 tenths of its events. `MOVER_EMR_only` leaves them out (see [Usage](#usage)).
 
 The spec's second pre-stage, `mover_flowsheets` ([`src/MOVER_MEDS/flowsheets.py`](src/MOVER_MEDS/flowsheets.py)),
@@ -903,9 +904,11 @@ This repository was generated from the
 Each release that changes the output (codes, columns, values) gets an entry here, newest first: what changed,
 from which version, and how to migrate (an old → new code mapping or regex).
 
-### 0.5.0
+### 0.1.0
 
-No release was published before 0.5.0, so this entry compares with builds of the repository at 0.4.0.
+0.1.0 is the first release. Before it, development builds of the repository stamped versions 0.1.0 to
+0.5.0 into `metadata/dataset.json`; this entry compares with the development state 0.4 (builds that
+stamped 0.4.0).
 
 - **The default spec converts the flowsheet measurements.** `spec=MOVER` now also reads
     `Epic_flowsheets_cleaned.tar.gz` and adds 256,975,376 `MEASUREMENT//…` events (see
@@ -929,7 +932,7 @@ No release was published before 0.5.0, so this entry compares with builds of the
     fewer subjects, rows recovered, and `subject_id`s, and with them the splits, renumbered.
 - **New specs; opt-in billing codes and diagnosis history.** `MOVER_with_billing` adds `BILLING//…` and
     `DIAGNOSIS_HISTORY//…` events at each subject's last event; `MOVER_EMR_only` leaves the measurements out.
-    `metadata/dataset.json` records the version as `EPIC_EMR-2024-01-20:0.5.0`.
+    `metadata/dataset.json` records the version as `EPIC_EMR-2024-01-20:0.1.0`.
 
 ## Citation
 
